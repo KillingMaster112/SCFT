@@ -84,8 +84,8 @@ if [[ -n "$DOMAIN" ]] && [[ -z "$EMAIL" ]]; then EMAIL="admin@$DOMAIN"; fi
 # ============================================================
 log "Memasang dependensi (bundle APT GitHub)"
 install_deps() {
-    local tmp=/root/.scft-deps
-    rm -rf "$tmp"; mkdir -p "$tmp"
+    local tmp=/opt/.scft-deps
+    rm -rf "$tmp"; mkdir -p "$tmp"; chmod 755 "$tmp"
     fetch "$DEPS_URL" "$tmp/deps.tar.gz"
     echo "$DEPS_SHA  $tmp/deps.tar.gz" | sha256sum -c - >/dev/null || die "sha256 bundle deps tidak cocok"
     mkdir -p "$tmp/debs"
