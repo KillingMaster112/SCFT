@@ -3,16 +3,19 @@
 
 Semua data di /etc/scft/accounts.json (tanpa lisensi, tanpa jaringan).
 Perintah:
-  init [--domain D]        siapkan berkas & konfigurasi awal
-  add NAMA [HARI]          buat akun (default 30 hari)
-  del NAMA                 hapus akun
-  renew NAMA [HARI]        perpanjang dari hari ini
-  list                     daftar akun
-  info NAMA                detail koneksi satu akun
-  render                   tulis ulang config xray/zivpn/udp-custom/banner
-  expire                   kunci akun yang lewat masa aktif
-  set-domain D             ganti domain (tulis ulang nginx)
-  link NAMA                ringkasan link koneksi
+  init [--domain D] [--ns-domain N]  siapkan berkas & konfigurasi awal
+  add NAMA [HARI] [--hours H]        buat akun (default 30 hari)
+  del NAMA                           hapus akun
+  renew NAMA [HARI] [--hours H]      perpanjang dari sekarang
+  list                               daftar akun
+  info NAMA                          kartu koneksi satu akun
+  render                             tulis ulang config xray/zivpn/udp-custom/nginx
+  expire                             kunci akun yang lewat masa aktif
+  set-domain D                       ganti domain (tulis ulang nginx)
+  set-ns-domain N                    ganti NS domain SlowDNS
+  geo                                perbarui info kota/ISP host
+  link NAMA                          sama dengan info
+  bot --token T --admin ID           siapkan bot Telegram
 """
 import argparse
 import datetime as dt
@@ -23,9 +26,11 @@ import string
 import subprocess
 import sys
 import uuid
+from urllib import request as urlreq
 
 SCFT = "/etc/scft"
 DB = SCFT + "/accounts.json"
+BOT_CF = SCFT + "/bot.json"
 XRAY_CFG = "/usr/local/etc/scft/xray.json"
 NGINX_CF = "/etc/nginx/conf.d/scft.conf"
 ZIVPN_CF = "/etc/scft/zivpn.json"
@@ -42,8 +47,24 @@ PORTS = {
     "udpcustom": 36712,
     "dnstt": 53,
 }
-XRAY_PORTS = {"vless": 10001, "vmess": 10002, "trojan": 10003}
-PATHS = {"vless": "/vless", "vmess": "/vmess", "trojan": "/trojan", "ssh": "/ssh"}
+XRAY_PORTS = {
+    "vless": 10001, "vmess": 10002, "trojan": 10003,
+    "vless-grpc": 10011, "vless-up": 10012, "vless-xhttp": 10013,
+}
+PATHS = {
+    "vless": "/vless", "vmess": "/vmess", "trojan": "/trojan", "ssh": "/ssh",
+    "vless-up": "/upvless", "vless-xhttp": "/xhvless",
+}
+GRPC_SERVICE = "vless-grpc"
+# port tambahan nginx (TLS & non-TLS) — 8880/2082 dipakai ssh-ws langsung
+EXTRA_TLS = [8443, 2053, 2083, 2087, 2096]
+EXTRA_NTLS = [8080, 2052, 2086, 2095]
+TLS_PORTS = [443] + EXTRA_TLS
+NTLS_PORTS = [80] + EXTRA_NTLS
+
+HARI = ["Senin", "Selasa", "Rabu", "Kamis", "Jumat", "Sabtu", "Minggu"]
+BULAN = ["Januari", "Februari", "Maret", "April", "Mei", "Juni", "Juli",
+         "Agustus", "September", "Oktober", "November", "Desember"]
 
 
 def load():
@@ -64,6 +85,10 @@ def today():
     return dt.date.today()
 
 
+def now():
+    return dt.datetime.now().replace(second=0, microsecond=0)
+
+
 def rand_pass(n=10):
     alphabet = string.ascii_lowercase + string.digits
     return "".join(random.choice(alphabet) for _ in range(n))
@@ -78,8 +103,18 @@ def run(cmd, check=False, quiet=True):
     return r
 
 
+def expires_dt(u):
+    if u.get("expires_at"):
+        try:
+            return dt.datetime.fromisoformat(u["expires_at"])
+        except ValueError:
+            pass
+    d = dt.date.fromisoformat(u.get("expiry", "2099-01-01"))
+    return dt.datetime.combine(d, dt.time(23, 59))
+
+
 def active(u, db):
-    return u.get("expiry", "2099-01-01") >= today().isoformat()
+    return now() <= expires_dt(u)
 
 
 def cert_paths(db):
@@ -100,34 +135,40 @@ def write_banner(db, users):
     ]
     for name, u in sorted(users.items()):
         if active(u, db):
-            lines.append(" %-12s s/d %s" % (name, u.get("expiry", "-")))
+            lines.append(" %-12s s/d %s" % (name, expires_dt(u).strftime("%Y-%m-%d %H:%M")))
     lines.append("======================================")
     with open(SCFT + "/banner", "w") as f:
         f.write("\n".join(lines) + "\n")
+
+
+def _stream(proto):
+    if proto == "vless-grpc":
+        return {"network": "grpc", "grpcSettings": {"serviceName": GRPC_SERVICE}}
+    if proto == "vless-up":
+        return {"network": "httpupgrade", "httpupgradeSettings": {"path": PATHS[proto]}}
+    if proto == "vless-xhttp":
+        return {"network": "xhttp", "xhttpSettings": {"path": PATHS[proto], "mode": "auto"}}
+    return {"network": "ws", "wsSettings": {"path": PATHS[proto]}}
 
 
 def write_xray(db, users):
     live = [(n, u) for n, u in sorted(users.items()) if active(u, db)]
     inbounds = []
     for proto, port in XRAY_PORTS.items():
-        if proto == "vless":
-            clients = [{"id": u["uuid"], "email": n} for n, u in live]
-            settings = {"clients": clients, "decryption": "none"}
-            if not clients:
-                settings["clients"] = []
+        if proto.startswith("vless"):
+            settings = {"clients": [{"id": u["uuid"], "email": n} for n, u in live],
+                        "decryption": "none"}
         elif proto == "vmess":
-            clients = [{"id": u["uuid"], "alterId": 0, "email": n} for n, u in live]
-            settings = {"clients": clients}
+            settings = {"clients": [{"id": u["uuid"], "alterId": 0, "email": n} for n, u in live]}
         else:
-            clients = [{"password": u["password"], "email": n} for n, u in live]
-            settings = {"clients": clients}
+            settings = {"clients": [{"password": u["password"], "email": n} for n, u in live]}
         inbounds.append({
-            "tag": "%s-ws" % proto,
+            "tag": proto,
             "listen": "127.0.0.1",
             "port": port,
-            "protocol": proto,
+            "protocol": "vless" if proto.startswith("vless") else proto,
             "settings": settings,
-            "streamSettings": {"network": "ws", "wsSettings": {"path": PATHS[proto]}},
+            "streamSettings": _stream(proto),
             "sniffing": {"enabled": True, "destOverride": ["http", "tls", "quic"], "routeOnly": True},
         })
     cfg = {
@@ -184,12 +225,7 @@ def write_udpcustom(db, users):
         f.write("\n")
 
 
-def write_nginx(db, users):
-    cert, key = cert_paths(db)
-    dom = db.get("domain") or "_"
-    locs = []
-    for proto, port in list(XRAY_PORTS.items()) + [("ssh", PORTS["sshws_local"])]:
-        locs.append("""
+PROXY_LOC = """
     location %(p)s {
         proxy_pass http://127.0.0.1:%(port)d;
         proxy_http_version 1.1;
@@ -198,10 +234,30 @@ def write_nginx(db, users):
         proxy_set_header Host $host;
         proxy_set_header X-Real-IP $remote_addr;
         proxy_buffering off;
+        proxy_request_buffering off;
         proxy_read_timeout 1h;
         proxy_send_timeout 1h;
-    }""" % {"p": PATHS[proto], "port": port})
+    }"""
+
+GRPC_LOC = """
+    location /%(svc)s {
+        grpc_pass grpc://127.0.0.1:%(port)d;
+        grpc_read_timeout 1h;
+        grpc_send_timeout 1h;
+    }"""
+
+
+def write_nginx(db, users):
+    cert, key = cert_paths(db)
+    dom = db.get("domain") or "_"
+    locs = []
+    for proto in ("vless", "vmess", "trojan", "ssh", "vless-up", "vless-xhttp"):
+        locs.append(PROXY_LOC % {"p": PATHS[proto], "port": XRAY_PORTS.get(proto, PORTS["sshws_local"])})
     locs = "".join(locs)
+    gloc = GRPC_LOC % {"svc": GRPC_SERVICE, "port": XRAY_PORTS["vless-grpc"]}
+    tls_listen = "".join("\n    listen %d ssl http2;\n    listen [::]:%d ssl http2;" % (p, p)
+                         for p in EXTRA_TLS)
+    ntls_listen = "".join("\n    listen %d;\n    listen [::]:%d;" % (p, p) for p in EXTRA_NTLS)
     conf = """# Dibuat SCFT (scft.py) - jangan sunting manual, ubah lewat 'scft'
 map $http_upgrade $connection_upgrade {
     default upgrade;
@@ -210,7 +266,7 @@ map $http_upgrade $connection_upgrade {
 
 server {
     listen 80;
-    listen [::]:80;
+    listen [::]:80;%(ntls_listen)s
     server_name %(dom)s;
     location = / {
         default_type text/plain;
@@ -222,16 +278,17 @@ server {
 
 server {
     listen 443 ssl http2;
-    listen [::]:443 ssl http2;
+    listen [::]:443 ssl http2;%(tls_listen)s
     server_name %(dom)s;
     ssl_certificate %(cert)s;
     ssl_certificate_key %(key)s;
     ssl_protocols TLSv1.2 TLSv1.3;
     ssl_session_cache shared:SCFTTLS:5m;
-%(locs)s
+%(locs)s%(gloc)s
     location / { return 404; }
 }
-""" % {"dom": dom, "cert": cert, "key": key, "locs": locs}
+""" % {"dom": dom, "cert": cert, "key": key, "locs": locs, "gloc": gloc,
+       "tls_listen": tls_listen, "ntls_listen": ntls_listen}
     with open(NGINX_CF, "w") as f:
         f.write(conf)
 
@@ -245,9 +302,183 @@ def render(db=None):
     write_banner(db, users)
     if os.path.isdir("/etc/nginx/conf.d"):
         write_nginx(db, users)
-    for svc in ("scft-xray", "scft-zivpn", "scft-udpcustom"):
+    for svc in ("scft-xray", "scft-zivpn", "scft-udpcustom", "nginx"):
         run("systemctl is-active --quiet %s && systemctl restart %s" % (svc, svc))
     return db
+
+
+# ------------------------------------------------------------------ kartu akun
+
+def fmt_ts(t):
+    return "%s, %d %s %d • %02d:%02d" % (HARI[t.weekday()], t.day, BULAN[t.month - 1],
+                                         t.year, t.hour, t.minute)
+
+
+def fmt_sisa(end):
+    delta = end - now()
+    secs = delta.total_seconds()
+    if secs <= 0:
+        return "kedaluwarsa"
+    days = int(secs // 86400)
+    if days >= 1:
+        return "%d hari lagi" % days
+    hours = int(secs // 3600)
+    if hours >= 1:
+        return "%d jam lagi" % hours
+    return "%d menit lagi" % max(1, int(secs // 60))
+
+
+def ensure_geo(db):
+    if db.get("geo"):
+        return db["geo"]
+    try:
+        with urlreq.urlopen("http://ip-api.com/json/?fields=city,regionName,isp,as,country",
+                            timeout=2) as r:
+            data = json.loads(r.read().decode())
+        if data.get("city"):
+            db["geo"] = {"city": data.get("city", ""), "isp": data.get("as") or data.get("isp", "")}
+            save(db)
+    except Exception:  # noqa: BLE001
+        pass
+    return db.get("geo") or {}
+
+
+def slowdns(db):
+    pub = ""
+    try:
+        with open(SCFT + "/dnstt.pub") as f:
+            pub = f.read().strip()
+    except OSError:
+        pass
+    if db.get("ns_domain") and pub:
+        return db["ns_domain"], pub
+    return None, None
+
+
+def bot_name(db):
+    try:
+        with open(BOT_CF) as f:
+            b = json.load(f)
+        if b.get("username"):
+            return b["username"].lstrip("@")
+    except (OSError, ValueError):
+        pass
+    return db.get("bot_name") or "scftbot"
+
+
+def card(db, name):
+    u = db["users"][name]
+    dom = db.get("domain") or "IP-SERVER"
+    end = expires_dt(u)
+    start = u.get("created_at")
+    start = dt.datetime.fromisoformat(start) if start else dt.datetime.combine(
+        dt.date.fromisoformat(u.get("created", today().isoformat())), dt.time(0, 0))
+    trial = u.get("plan") == "trial" or name.startswith("trial")
+    geo = ensure_geo(db)
+    ns, pub = slowdns(db)
+    uu = u["uuid"]
+    tls_ports = ", ".join(str(p) for p in TLS_PORTS)
+    ntls_ports = ", ".join(str(p) for p in NTLS_PORTS)
+    L = []
+    L.append("╭━━〔 %s 〕" % ("TRIAL VLESS ACCOUNT" if trial else "VLESS ACCOUNT"))
+    L.append("┣━━〔 MASA AKTIF 〕")
+    L.append("%-8s : %s" % ("Dibuat", fmt_ts(start)))
+    L.append("%-8s : %s" % ("Berakhir", fmt_ts(end)))
+    L.append("%-8s : %s" % ("Sisa", fmt_sisa(end)))
+    L.append("┣━━〔 VLESS DETAILS 〕")
+    L.append("%-8s : %s" % ("REMARKS", name))
+    L.append("%-8s : %s" % ("HOST", dom))
+    L.append("%-8s : %s" % ("PORT TLS", tls_ports))
+    L.append("%-8s : %s" % ("PORT NTLS", ntls_ports))
+    L.append("%-8s : 443" % "PORT GRPC")
+    L.append("%-8s : 443" % "PORT ANY")
+    L.append("%-8s : %s" % ("UUID", uu))
+    L.append("%-8s : none" % "ENCRYPTION")
+    L.append("%-8s : tls / none" % "SECURITY")
+    L.append("%-8s : ws, grpc, upgrade, xhttp" % "NETWORK")
+    L.append("%-8s : %s" % ("PATH WS", PATHS["vless"]))
+    L.append("%-8s : %s" % ("SERVICE", GRPC_SERVICE))
+    L.append("%-8s : %s" % ("PATH UPGRADE", PATHS["vless-up"]))
+    L.append("%-8s : %s" % ("PATH XHTTP", PATHS["vless-xhttp"]))
+    L.append("%-8s : Tanpa batas" % "QUOTA")
+    L.append("%-8s : Tanpa batas" % "IP LIMIT")
+    L.append("┣━━〔 VLESS URL 〕")
+    urls = [
+        ("TLS", "vless://%s@%s:443?type=ws&path=%%2Fvless&security=tls&sni=%s&host=%s&alpn=http%%2F1.1&encryption=none#%s" % (uu, dom, dom, dom, name)),
+        ("Non-TLS", "vless://%s@%s:80?type=ws&path=%%2Fvless&security=none&host=%s&encryption=none#%s" % (uu, dom, dom, name)),
+        ("gRPC", "vless://%s@%s:443?type=grpc&serviceName=%s&security=tls&sni=%s&alpn=h2&encryption=none#%s" % (uu, dom, GRPC_SERVICE, dom, name)),
+        ("Up TLS", "vless://%s@%s:443?type=httpupgrade&path=%%2Fupvless&security=tls&sni=%s&host=%s&alpn=http%%2F1.1&encryption=none#%s" % (uu, dom, dom, dom, name)),
+        ("Up Non-TLS", "vless://%s@%s:80?type=httpupgrade&path=%%2Fupvless&security=none&host=%s&encryption=none#%s" % (uu, dom, dom, name)),
+        ("XHTTP TLS", "vless://%s@%s:443?type=xhttp&path=%%2Fxhvless&host=%s&mode=auto&security=tls&sni=%s&alpn=h2&encryption=none#%s" % (uu, dom, dom, dom, name)),
+        ("XHTTP Non-TLS", "vless://%s@%s:80?type=xhttp&path=%%2Fxhvless&host=%s&mode=auto&security=none&encryption=none#%s" % (uu, dom, dom, name)),
+    ]
+    if ns:
+        urls.append(("SlowDNS (dnstt)", "vless://%s@%s:80?type=ws&path=%%2Fvless&security=none&host=%s&encryption=none&slowdns=%s&slowdnskey=%s#%s-slowdns" % (uu, dom, dom, ns, pub, name)))
+    for label, url in urls:
+        L.append(label)
+        L.append(url)
+    if ns:
+        L.append("┣━━〔 SLOWDNS 〕")
+        L.append("%-8s : %s" % ("NS", ns))
+        L.append("%-8s : %s" % ("Pubkey", pub))
+    L.append("┣━━〔 HOST INFORMATION 〕")
+    L.append("%-8s : %s" % ("Domain", dom))
+    L.append("%-8s : %s" % ("SNI", dom))
+    L.append("%-8s : %s" % ("City", geo.get("city") or "-"))
+    L.append("%-8s : %s" % ("ISP", geo.get("isp") or "-"))
+    L.append("┣━━〔 PORTS 〕")
+    L.append("%-8s : %s" % ("WS TLS", tls_ports))
+    L.append("%-8s : %s" % ("WS NTLS", ntls_ports))
+    L.append("%-8s : 443" % "GRPC TLS")
+    L.append("%-8s : 443" % "ANY PORT")
+    L.append("╰━━━━━━━━━━━━━━━━━━━━━━")
+    L.append("© Telegram Bots %s - %d" % (bot_name(db), today().year))
+    L.append("Terima kasih telah menggunakan layanan kami.")
+    return "\n".join(L)
+
+
+# ------------------------------------------------------------------- perintah
+
+def create_user(db, name, days=0, hours=0, password=None, plan=None):
+    if name in db["users"]:
+        raise SystemExit("akun %s sudah ada" % name)
+    pw = password or rand_pass()
+    uu = str(uuid.uuid4())
+    start = now()
+    end = start + dt.timedelta(days=days, hours=hours)
+    run("id -u %s >/dev/null 2>&1 || useradd -m -s /bin/bash %s" % (name, name))
+    subprocess.run("chpasswd", input="%s:%s\n" % (name, pw), text=True,
+                   capture_output=True, check=True)
+    u = {"password": pw, "uuid": uu, "expiry": end.date().isoformat(),
+         "created": start.date().isoformat(), "created_at": start.isoformat(timespec="minutes"),
+         "expires_at": end.isoformat(timespec="minutes")}
+    if plan:
+        u["plan"] = plan
+    db["users"][name] = u
+    save(db)
+    render(db)
+    return u
+
+
+def delete_user(db, name):
+    if name not in db["users"]:
+        raise SystemExit("akun %s tidak ada" % name)
+    del db["users"][name]
+    save(db)
+    run("pkill -u %s >/dev/null 2>&1; userdel -r %s >/dev/null 2>&1" % (name, name))
+    render(db)
+
+
+def renew_user(db, name, days=0, hours=0):
+    if name not in db["users"]:
+        raise SystemExit("akun %s tidak ada" % name)
+    end = now() + dt.timedelta(days=days, hours=hours)
+    u = db["users"][name]
+    u["expiry"] = end.date().isoformat()
+    u["expires_at"] = end.isoformat(timespec="minutes")
+    save(db)
+    render(db)
+    return u
 
 
 def cmd_init(args):
@@ -258,72 +489,34 @@ def cmd_init(args):
     db = load()
     if args.domain:
         db["domain"] = args.domain
+    if getattr(args, "ns_domain", ""):
+        db["ns_domain"] = args.ns_domain
     save(db)
     render(db)
 
 
 def cmd_add(args):
     db = load()
-    name = args.name
-    if name in db["users"]:
-        raise SystemExit("akun %s sudah ada" % name)
-    days = args.days if args.days is not None else 30
-    pw = args.password or rand_pass()
-    uu = str(uuid.uuid4())
-    exp = (today() + dt.timedelta(days=days)).isoformat()
-    run("id -u %s >/dev/null 2>&1 || useradd -m -s /bin/bash %s" % (name, name))
-    subprocess.run("chpasswd", input="%s:%s\n" % (name, pw), text=True, capture_output=True, check=True)
-    db["users"][name] = {"password": pw, "uuid": uu, "expiry": exp,
-                         "created": today().isoformat()}
-    save(db)
-    render(db)
-    print_info(db, name)
+    create_user(db, args.name, days=args.days if args.days is not None else 30,
+                hours=args.hours or 0, password=args.password)
+    print(card(db, args.name))
 
 
 def cmd_del(args):
     db = load()
-    if args.name not in db["users"]:
-        raise SystemExit("akun %s tidak ada" % args.name)
-    del db["users"][args.name]
-    save(db)
-    run("pkill -u %s >/dev/null 2>&1; userdel -r %s >/dev/null 2>&1" % (args.name, args.name))
-    render(db)
+    delete_user(db, args.name)
     print("akun %s dihapus" % args.name)
 
 
 def cmd_renew(args):
     db = load()
-    if args.name not in db["users"]:
-        raise SystemExit("akun %s tidak ada" % args.name)
-    days = args.days if args.days is not None else 30
-    db["users"][args.name]["expiry"] = (today() + dt.timedelta(days=days)).isoformat()
-    save(db)
-    render(db)
-    print_info(db, args.name)
+    renew_user(db, args.name, days=args.days if args.days is not None else 30,
+               hours=args.hours or 0)
+    print(card(db, args.name))
 
 
 def print_info(db, name):
-    u = db["users"][name]
-    dom = db.get("domain") or "IP-SERVER"
-    print("""
-Akun   : %(n)s
-Pass   : %(pw)s
-UUID   : %(uu)s
-Expiry : %(exp)s
-────────────────────────────────────────
-SSH    : ssh %(n)s@%(dom)s -p %(ssh)d
-WS     : %(dom)s:%(p80)d%(sshpath)s  (ws) / :443%(sshpath)s (wss)
-UDPGW  : 127.0.0.1:%(udpgw)d (forward via SSH)
-ZIVPN  : %(dom)s:%(zivpn)d password %(pw)s
-VOICE  : %(dom)s:%(udp)d password %(pw)s
-────────────────────────────────────────
-VMess  : %(dom)s:443%(pvmess)s  id %(uu)s  alterId 0  TLS
-VLESS  : %(dom)s:443%(pvless)s  id %(uu)s  TLS  (ws)
-Trojan : %(dom)s:443%(ptrojan)s  password %(pw)s  TLS
-""" % {"n": name, "pw": u["password"], "uu": u["uuid"], "exp": u.get("expiry", "-"),
-       "dom": dom, "ssh": PORTS["ssh"], "p80": 80, "sshpath": PATHS["ssh"],
-       "udpgw": PORTS["udpgw"], "zivpn": PORTS["zivpn"], "udp": PORTS["udpcustom"],
-       "pvmess": PATHS["vmess"], "pvless": PATHS["vless"], "ptrojan": PATHS["trojan"]})
+    print(card(db, name))
 
 
 def cmd_list(args):
@@ -331,10 +524,10 @@ def cmd_list(args):
     if not db.get("users"):
         print("belum ada akun")
         return
-    print("%-16s %-12s %-12s %-8s %s" % ("NAMA", "EXPIRY", "PASSWORD", "STATUS", "UUID"))
+    print("%-16s %-17s %-12s %-8s %s" % ("NAMA", "EXPIRY", "PASSWORD", "STATUS", "UUID"))
     for n, u in sorted(db["users"].items()):
-        print("%-16s %-12s %-12s %-8s %s" % (
-            n, u.get("expiry", "-"), u["password"],
+        print("%-16s %-17s %-12s %-8s %s" % (
+            n, expires_dt(u).strftime("%Y-%m-%d %H:%M"), u["password"],
             "aktif" if active(u, db) else "expired", u["uuid"]))
 
 
@@ -342,7 +535,7 @@ def cmd_info(args):
     db = load()
     if args.name not in db["users"]:
         raise SystemExit("akun %s tidak ada" % args.name)
-    print_info(db, args.name)
+    print(card(db, args.name))
 
 
 def cmd_expire(args):
@@ -367,17 +560,94 @@ def cmd_set_domain(args):
     print("domain: %s" % args.domain)
 
 
+def cmd_set_ns_domain(args):
+    db = load()
+    db["ns_domain"] = args.ns_domain
+    save(db)
+    render(db)
+    print("ns domain: %s" % args.ns_domain)
+
+
+def cmd_geo(args):
+    db = load()
+    db.pop("geo", None)
+    geo = ensure_geo(db)
+    print(json.dumps(geo or {"info": "tidak tersedia"}, indent=1))
+
+
+def cmd_bot(args):
+    if args.disable:
+        run("systemctl disable --now scft-bot >/dev/null 2>&1")
+        print("bot dimatikan")
+        return
+    try:
+        with open(BOT_CF) as f:
+            cf = json.load(f)
+    except (OSError, ValueError):
+        cf = {}
+    cf.setdefault("admins", [])
+    cf.setdefault("token", "")
+    if args.token:
+        cf["token"] = args.token.strip()
+    if args.admin:
+        for a in args.admin:
+            a = str(a).strip()
+            if a and a not in cf["admins"]:
+                cf["admins"].append(a)
+    if args.username:
+        cf["username"] = args.username.strip().lstrip("@")
+    if not cf["token"]:
+        raise SystemExit("token bot belum ada: scft bot --token <TOKEN> --admin <CHAT_ID>")
+    if not cf.get("username"):
+        try:
+            with urlreq.urlopen("https://api.telegram.org/bot%s/getMe" % cf["token"], timeout=8) as r:
+                data = json.loads(r.read().decode())
+            cf["username"] = data.get("result", {}).get("username", "")
+        except Exception:  # noqa: BLE001
+            pass
+    os.makedirs(SCFT, exist_ok=True)
+    with open(BOT_CF, "w") as f:
+        json.dump(cf, f, indent=1)
+    os.chmod(BOT_CF, 0o600)
+    botpy = "/usr/local/lib/scft/bot.py"
+    if not os.path.isfile(botpy):
+        raise SystemExit("bot.py belum ada di %s (jalankan installer ulang)" % botpy)
+    unit = """[Unit]
+Description=SCFT Telegram Bot
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 %s
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
+""" % botpy
+    with open("/etc/systemd/system/scft-bot.service", "w") as f:
+        f.write(unit)
+    run("systemctl daemon-reload; systemctl enable -q scft-bot; systemctl restart scft-bot")
+    db = load()
+    db["bot_name"] = cf.get("username", "")
+    save(db)
+    print("bot aktif: @%s (admin: %s)" % (cf.get("username") or "?", ", ".join(cf["admins"]) or "belum ada"))
+
+
 def main():
     ap = argparse.ArgumentParser(prog="scft")
     sub = ap.add_subparsers(dest="cmd")
 
     p = sub.add_parser("init")
     p.add_argument("--domain", default="")
+    p.add_argument("--ns-domain", default="")
     p.set_defaults(fn=cmd_init)
 
     p = sub.add_parser("add")
     p.add_argument("name")
     p.add_argument("days", nargs="?", type=int, default=None)
+    p.add_argument("--hours", type=int, default=0)
     p.add_argument("--password", default=None)
     p.set_defaults(fn=cmd_add)
 
@@ -388,6 +658,7 @@ def main():
     p = sub.add_parser("renew")
     p.add_argument("name")
     p.add_argument("days", nargs="?", type=int, default=None)
+    p.add_argument("--hours", type=int, default=0)
     p.set_defaults(fn=cmd_renew)
 
     p = sub.add_parser("list")
@@ -411,9 +682,22 @@ def main():
     p.add_argument("domain")
     p.set_defaults(fn=cmd_set_domain)
 
+    p = sub.add_parser("set-ns-domain")
+    p.add_argument("ns_domain")
+    p.set_defaults(fn=cmd_set_ns_domain)
+
+    p = sub.add_parser("geo")
+    p.set_defaults(fn=cmd_geo)
+
+    p = sub.add_parser("bot")
+    p.add_argument("--token", default="")
+    p.add_argument("--admin", action="append", default=[])
+    p.add_argument("--username", default="")
+    p.add_argument("--disable", action="store_true")
+    p.set_defaults(fn=cmd_bot)
+
     args = ap.parse_args()
     if not args.cmd:
-        # menu sederhana
         print("SCFT - ketik: scft add <nama> [hari] | scft list | scft info <nama>")
         ap.print_help()
         return

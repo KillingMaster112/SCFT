@@ -1,5 +1,21 @@
 # Changelog
 
+## v1.1.0 — 2026-12-28
+
+- **Bot Telegram** (`lib/bot.py`, `scft-bot.service`): `/trial [jam]`, `/add`, `/list`, `/info`,
+  `/renew`, `/del` + tombol inline; stdlib saja (long polling). Setup `scft bot --token T --admin ID`
+  atau installer `--bot-token` / `--bot-admin`. Token di `/etc/scft/bot.json` (600).
+  Tanpa admin terdaftar, `/start` pertama otomatis jadi admin.
+- **Kartu akun gaya Satella** (`scft info/add/renew`, juga dikirim bot): header `╭━━〔 ... 〕`,
+  MASA AKTIF (Dibuat/Berakhir/Sisa), VLESS DETAILS, 7 VLESS URL + SlowDNS, SLOWDNS, HOST
+  INFORMATION (kota/ISP dari cache `scft geo`), PORTS, footer bot.
+- **Transport baru** (nyata, teruji): VLESS gRPC (`/vless-grpc`), HTTPUpgrade (`/upvless`),
+  XHTTP (`/xhvless`) di 80/443; nginx mendengar TLS 443/8443/2053/2083/2087/2096 dan
+  non-TLS 80/8080/2052/2086/2095.
+- Masa aktif per menit (`created_at`/`expires_at` di `accounts.json`), `scft add NAMA --hours 1`;
+  `scft-expire.timer` tiap 5 menit.
+- Perintah baru: `scft bot`, `scft geo`, `scft set-ns-domain`; `scft init --ns-domain`.
+
 ## v1.0.1 — 2026-12-28
 
 - Menu terminal **SC NEXUS** (`lib/menu.py` → `/usr/local/sbin/menu`): dasbor ala SC 1FORCR NEXUS

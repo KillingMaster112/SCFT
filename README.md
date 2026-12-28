@@ -21,6 +21,7 @@ Tanpa argumen: `bash install.sh` → pakai self-signed, SlowDNS nonaktif.
 | `lib/sshws.py` | mux WebSocket → TCP dropbear (stdlib Python, tanpa dependensi) |
 | `lib/menu.py` | menu terminal **SC NEXUS** (`/usr/local/sbin/menu`): dasbor + kelola akun/layanan/backup |
 | `lib/traffic.py` | sampler trafik bulanan lokal ke `/var/lib/scft/traffic.json` (systemd timer) |
+| `lib/bot.py` | bot Telegram SCFT (`scft-bot.service`, stdlib saja, long polling): `/trial /add /list /info /renew /del` |
 | `systemd/scft-traffic.*` | unit sampler trafik (tiap 60 detik, tanpa jaringan) |
 | `etc/profile.d/scft-auto-menu.sh` | buka menu otomatis saat login SSH root (lewati dengan `SCFT_MENU_OFF=1`) |
 | release `bin-v1` | `scft-bin-v1.tar.gz` (biner + lib) dan `scft-deps-noble-amd64.tar.gz` (paket APT offline) |
@@ -34,6 +35,8 @@ Tanpa argumen: `bash install.sh` → pakai self-signed, SlowDNS nonaktif.
   (melepas stub `systemd-resolved` bila memegang UDP 53)
 - `--email E` — email certbot (default `admin@D`)
 - `--self-signed` — paksa self-signed (lewati certbot)
+- `--bot-token T` — token BotFather; bot Telegram langsung aktif (lihat bagian Bot Telegram)
+- `--bot-admin ID` — chat ID admin (boleh diulang); bila kosong, `/start` pertama jadi admin
 
 ## Port & protokol
 
@@ -42,21 +45,28 @@ Tanpa argumen: `bash install.sh` → pakai self-signed, SlowDNS nonaktif.
 | SSH dropbear | 143 (langsung), 109 (lokal) | 109 hanya backend WS |
 | SSH-WS | 80 & 443 path `/ssh`, atau langsung 8880 | WS polos di 8880 |
 | Xray | 80/443 path `/vless` `/vmess` `/trojan` | WS di 80, WSS (TLS 1.2/1.3) di 443 |
+| Xray gRPC | 443 `/vless-grpc` | serviceName `vless-grpc`, TLS + h2 |
+| Xray HTTPUpgrade | 80/443 `/upvless` | upgrade via nginx |
+| Xray XHTTP | 80/443 `/xhvless` | mode auto |
+| nginx TLS | 443, 8443, 2053, 2083, 2087, 2096 | semua path Xray/SSH-WS ikut terbuka |
+| nginx non-TLS | 80, 8080, 2052, 2086, 2095 | 8880 & 2082 tetap milik ssh-ws langsung |
 | badvpn-udpgw | 127.0.0.1:7300 | forward UDP via SSH |
 | ZiVPN | UDP 5667 | auth password |
 | udp-custom | UDP 36712 | auth password |
 | SlowDNS dnstt | UDP 53 | aktif bila `--ns-domain` diisi |
 
-Backend Xray (`10001` vless, `10002` vmess, `10003` trojan) hanya mendengar di 127.0.0.1 dan
-dipasang di belakang nginx. Tidak ada GeoIP: routing blokir CIDR privat ditulis langsung.
+Backend Xray (`10001` vless, `10002` vmess, `10003` trojan, `10011` vless-grpc, `10012`
+vless-httpupgrade, `10013` vless-xhttp) hanya mendengar di 127.0.0.1 dan dipasang di belakang
+nginx. Tidak ada GeoIP: routing blokir CIDR privat ditulis langsung.
 
 ## Kelola akun
 
 ```
 scft add budi 30        # buat akun 30 hari (password & UUID acak)
 scft add siti 7 --password rahasia
+scft add trial1 --hours 1   # akun 1 jam (trial)
 scft list               # tabel akun
-scft info budi          # detail koneksi (SSH, WS, Xray, ZiVPN, Voice)
+scft info budi          # kartu akun gaya Satella (masa aktif, VLESS details, URL, ports)
 scft renew budi 30      # perpanjang dari hari ini
 scft del budi           # hapus akun + user sistem
 scft expire             # kunci akun lewat masa aktif (usermod -L, keluarkan dari xray)
@@ -64,10 +74,28 @@ scft render             # tulis ulang semua config + banner
 scft set-domain vpn2.contoh.com
 ```
 
-`scft-expire.timer` berjalan tiap jam: akun lewat tanggal `expiry` dikunci di `/etc/shadow` dan
+`scft-expire.timer` berjalan tiap 5 menit: akun lewat `expires_at` dikunci di `/etc/shadow` dan
 dihapus dari daftar klien Xray; `scft renew` membukanya kembali.
 
-Semua data ada di `/etc/scft/accounts.json` (mode 600). Tidak ada panggilan jaringan dari `scft`.
+Semua data ada di `/etc/scft/accounts.json` (mode 600). `scft` tidak memanggil jaringan, kecuali
+`scft geo` (sekali, cache kota/ISP di `accounts.json`) dan `scft bot` (getMe Telegram).
+
+## Bot Telegram
+
+```
+scft bot --token 123456:ABC... --admin 987654321   # aktifkan (systemd scft-bot)
+scft bot --disable                                  # matikan
+```
+
+Atau lewat installer: `bash install.sh --domain D --bot-token T --bot-admin ID`.
+Tanpa `--admin`, `/start` pertama dari chat mana pun langsung didaftarkan sebagai admin
+(sebaiknya dilakukan pemilik bot segera setelah bot dibuat). Token & admin disimpan di
+`/etc/scft/bot.json` (mode 600).
+
+Perintah: `/trial [jam]` (akun `trial####`, default 1 jam), `/add NAMA [HARI]`, `/list`,
+`/info NAMA`, `/renew NAMA [HARI]`, `/del NAMA`; tombol inline untuk Trial/Daftar/Bantuan.
+Bot memakai stdlib Python saja (tanpa dependensi) dan mengirim kartu akun yang sama dengan
+`scft info`.
 
 ## Menu SC NEXUS
 
@@ -94,7 +122,8 @@ status + menu untuk layar pendek. Tidak ada timer lisensi, tidak ada panggilan k
 - `/usr/local/etc/scft/xray.json` — config Xray
 - `/etc/nginx/conf.d/scft.conf` — site nginx (HTTP 80 + HTTPS 443)
 - `/opt/scft/udp/` — udp-custom + `config.json`
-- unit: `scft-{dropbear,sshws,xray,udpgw,zivpn,udpcustom,dnstt}.service`, `scft-expire.timer`
+- unit: `scft-{dropbear,sshws,xray,udpgw,zivpn,udpcustom,dnstt,bot}.service`, `scft-expire.timer`
+- `/etc/scft/bot.json` — token & admin bot Telegram (600)
 
 ## Tanpa lisensi / tanpa expiry
 
@@ -103,6 +132,7 @@ status + menu untuk layar pendek. Tidak ada timer lisensi, tidak ada panggilan k
 - Satu-satunya lalu lintas keluar saat instalasi: download dari `github.com` /
   `raw.githubusercontent.com` (aset, `install.sh`, `lib/*.py`) dan — bila `--domain` —
   Let's Encrypt untuk sertifikat.
+- Saat berjalan: bot Telegram (hanya jika diaktifkan) dan lookup `scft geo` (sekali, opsional).
 
 ## Asal-usul biner (v1.0.0, rilis `bin-v1`)
 

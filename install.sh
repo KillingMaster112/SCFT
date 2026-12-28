@@ -7,6 +7,7 @@
 #  Pemakaian:
 #    curl -fsSL https://raw.githubusercontent.com/KillingMaster112/SCFT/main/install.sh | bash
 #    bash install.sh --domain vpn.contoh.com [--ns-domain ns.vpn.contoh.com]
+#    bash install.sh --domain vpn.contoh.com --bot-token 123:ABC --bot-admin 123456789
 # ============================================================
 set -Eeuo pipefail
 
@@ -21,6 +22,8 @@ SCFT_DIR=/usr/local/lib/scft
 SCFT_ETC=/etc/scft
 DOMAIN=""
 NS_DOMAIN=""
+BOT_TOKEN=""
+BOT_ADMINS=()
 EMAIL=""
 SELF_SIGNED="no"
 STEP=0
@@ -39,6 +42,8 @@ usage() {
 Opsi:
   --domain D       domain utama (sertifikat Let's Encrypt via certbot)
   --ns-domain N    NS domain untuk SlowDNS (dnstt), mis. ns.vpn.contoh.com
+  --bot-token T    token BotFather untuk bot Telegram (opsional)
+  --bot-admin ID   chat ID admin bot (boleh diulang)
   --email E        email pendaftaran certbot (default admin@D)
   --self-signed    paksa pakai sertifikat self-signed
   -h, --help       bantuan ini
@@ -50,6 +55,8 @@ while [[ $# -gt 0 ]]; do
     case "$1" in
         --domain) DOMAIN="${2:-}"; shift 2 ;;
         --ns-domain) NS_DOMAIN="${2:-}"; shift 2 ;;
+        --bot-token) BOT_TOKEN="${2:-}"; shift 2 ;;
+        --bot-admin) BOT_ADMINS+=("${2:-}"); shift 2 ;;
         --email) EMAIL="${2:-}"; shift 2 ;;
         --self-signed) SELF_SIGNED=yes; shift ;;
         -h|--help) usage ;;
@@ -123,7 +130,7 @@ fi
 # ============================================================
 log "Mengunduh aset SCFT dari GitHub"
 # hentikan layanan lama (pemasangan ulang) supaya biner tidak "Text file busy"
-systemctl stop scft-dropbear scft-sshws scft-xray scft-udpgw scft-zivpn scft-udpcustom scft-dnstt 2>/dev/null || true
+systemctl stop scft-dropbear scft-sshws scft-xray scft-udpgw scft-zivpn scft-udpcustom scft-dnstt scft-bot 2>/dev/null || true
 mkdir -p "$SCFT_DIR" /tmp/scft-asset
 fetch "$ASSET_URL" /tmp/scft-asset/scft.tar.gz
 echo "$ASSET_SHA  /tmp/scft-asset/scft.tar.gz" | sha256sum -c - >/dev/null || die "sha256 aset tidak cocok"
@@ -147,6 +154,8 @@ chmod 755 /usr/local/bin/scft "$SCFT_DIR/sshws.py"
 install -d -m 755 /usr/local/lib/scft /usr/local/sbin
 fetch "$REPO_RAW/lib/menu.py" /usr/local/sbin/menu
 fetch "$REPO_RAW/lib/traffic.py" /usr/local/lib/scft/traffic.py
+fetch "$REPO_RAW/lib/bot.py" /usr/local/lib/scft/bot.py
+chmod 755 /usr/local/lib/scft/bot.py
 install -m 755 /usr/local/sbin/menu
 install -m 644 /usr/local/lib/scft/traffic.py
 fetch "$REPO_RAW/systemd/scft-traffic.service" /etc/systemd/system/scft-traffic.service
@@ -288,7 +297,7 @@ cat > /etc/systemd/system/scft-expire.timer <<'EOF'
 Description=SCFT cek expiry tiap jam
 
 [Timer]
-OnCalendar=hourly
+OnCalendar=*:0/5
 Persistent=true
 
 [Install]
@@ -343,7 +352,7 @@ log "Menulis konfigurasi"
 }
 EOF
 rm -f /etc/nginx/sites-enabled/default /etc/nginx/sites-available/default 2>/dev/null || true
-/usr/local/bin/scft init ${DOMAIN:+--domain "$DOMAIN"}
+/usr/local/bin/scft init ${DOMAIN:+--domain "$DOMAIN"} ${DNSTT_NS:+--ns-domain "$DNSTT_NS"}
 nginx -t >/dev/null 2>&1 || { nginx -t; die "konfigurasi nginx salah"; }
 ok "xray.json, nginx scft.conf, zivpn.json siap"
 
@@ -385,6 +394,11 @@ if [[ -n "$DNSTT_NS" ]]; then
     systemctl enable -q scft-dnstt >/dev/null 2>&1 || true
     systemctl restart scft-dnstt || warn "scft-dnstt gagal mulai (port 53 dipakai?)"
 fi
+if [[ -n "$BOT_TOKEN" ]]; then
+    ADMIN_ARGS=()
+    for a in "${BOT_ADMINS[@]}"; do ADMIN_ARGS+=(--admin "$a"); done
+    /usr/local/bin/scft bot --token "$BOT_TOKEN" "${ADMIN_ARGS[@]}" || warn "bot gagal disiapkan"
+fi
 ok "layanan berjalan"
 
 # ============================================================
@@ -392,6 +406,7 @@ ok "layanan berjalan"
 # ============================================================
 log "Selesai"
 IP="$(hostname -I | awk '{print $1}')"
+if [[ -n "$BOT_TOKEN" ]]; then BOTSTATE="aktif (bot Telegram)"; else BOTSTATE="nonaktif (scft bot --token T --admin ID)"; fi
 clear 2>/dev/null || true
 cat <<EOF
 
@@ -408,16 +423,21 @@ cat <<EOF
   SSH      : 143 (langsung) / 109 (lokal, backend WS)
   SSH-WS   : 80 & 443 path /ssh  | langsung :8880
   Xray WS  : /vless /vmess /trojan di 80 (ws) & 443 (wss)
+  Xray lain: gRPC /vless-grpc, HTTPUpgrade /upvless, XHTTP /xhvless (443)
+  Port nginx: TLS 443,8443,2053,2083,2087,2096 | NTLS 80,8080,2052,2086,2095
   UDPGW    : 127.0.0.1:7300
   ZiVPN    : UDP 5667
   Voice    : UDP 36712
   SlowDNS  : ${DNSTT_NS:-nonaktif (pakai --ns-domain)}
+  Bot Tele : $BOTSTATE
 
   Menu: ketik `menu` (atau otomatis muncul saat login SSH root)
   Matikan menu otomatis sementara: export SCFT_MENU_OFF=1
 
   Kelola akun:
     scft add budi 30     → buat akun 30 hari
+    scft add trial1 --hours 1 → akun 1 jam (trial)
+    scft bot --token T --admin ID → aktifkan bot Telegram
     scft list            → daftar akun
     scft info budi       → detail koneksi
     scft renew budi 30   → perpanjang
