@@ -91,14 +91,15 @@ install_deps() {
     mkdir -p "$tmp/debs"
     tar -xzf "$tmp/deps.tar.gz" -C "$tmp/debs"
     local dir="$tmp/debs"
+    mkdir -p "$tmp/lists/partial" && chmod -R 777 "$tmp/lists"
     cat > "$tmp/sources.list" <<EOF
 deb [trusted=yes] file://$dir ./
 EOF
     DEBIAN_FRONTEND=noninteractive apt-get update -qq \
-        -o Dir::Etc::sourcelist="$tmp/sources.list" \
+        -o Dir::Etc::sourcelist="$tmp/sources.list" -o Dir::State::lists="$tmp/lists" \
         -o Dir::Etc::sourceparts="-" -o APT::Get::List-Cleanup="0" >/dev/null
     DEBIAN_FRONTEND=noninteractive apt-get install -y -qq \
-        -o Dir::Etc::sourcelist="$tmp/sources.list" \
+        -o Dir::Etc::sourcelist="$tmp/sources.list" -o Dir::State::lists="$tmp/lists" \
         -o Dir::Etc::sourceparts="-" -o APT::Get::List-Cleanup="0" \
         nginx openssl python3 certbot ca-certificates curl iproute2 adduser >/dev/null 2>&1 \
         || {
