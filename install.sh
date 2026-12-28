@@ -379,7 +379,7 @@ ok "layanan berjalan"
 # 9. Ringkasan
 # ============================================================
 log "Selesai"
-IP="$(curl -fsS --max-time 5 https://api.ipify.org 2>/dev/null || hostname -I | awk '{print $1}')"
+IP="$(hostname -I | awk '{print $1}')"
 clear 2>/dev/null || true
 cat <<EOF
 
