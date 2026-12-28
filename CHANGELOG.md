@@ -20,6 +20,7 @@
   Telegram; SERVICES menambah DNSTT; `[04]` jadi "Domain & SlowDNS" (ubah domain, ubah NS,
   aktifkan/restart/matikan dnstt); INFO & CEK PORT menampilkan 53/udp, NS, dan pubkey;
   parsing port diperbaiki agar port UDP (53, 5667, 36712) ikut terbaca.
+- **Menu `[09] Bot Telegram`**: bind/ganti token (getpass), tambah admin chat id, start/restart/stop, log, unbind — jadi bot tak perlu lagi dikonfigurasi lewat CLI. Status bot di panel NETWORK.
 - SlowDNS label hi-lite: `scft dnstt --ns ns-syd.lelet.us.ci` menyiapkan kunci, unit
   `scft-dnstt.service`, dan seksi SLOWDNS di kartu akun.
 

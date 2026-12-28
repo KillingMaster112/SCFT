@@ -92,6 +92,9 @@ Tanpa `--admin`, `/start` pertama dari chat mana pun langsung didaftarkan sebaga
 (sebaiknya dilakukan pemilik bot segera setelah bot dibuat). Token & admin disimpan di
 `/etc/scft/bot.json` (mode 600).
 
+`[09] Bot Telegram` di menu dasbor untuk bind: token @BotFather (input tersembunyi), admin chat id,
+start/restart/stop, log, dan unbind. Status bot (username + ●ON/OFF) tampil di panel `NETWORK`.
+
 Perintah: `/trial [jam]` (akun `trial####`, default 1 jam), `/add NAMA [HARI]`, `/list`,
 `/info NAMA`, `/renew NAMA [HARI]`, `/del NAMA`; tombol inline untuk Trial/Daftar/Bantuan.
 Bot memakai stdlib Python saja (tanpa dependensi) dan mengirim kartu akun yang sama dengan
@@ -110,7 +113,7 @@ Dasbor meniru tampilan SC 1FORCR NEXUS, seluruh angkanya lokal:
 - `[ TRAFFIC ]` total bulan berjalan (sampler `scft-traffic.timer`) + kecepatan sesaat
 - `[ SERVICES ]` status `ssh`, `scft-dropbear`, `scft-sshws`, `scft-xray`, `scft-udpgw`, `scft-zivpn`, `scft-udpcustom`, `nginx`, `scft-dnstt`
 - `[ ACCOUNTS ]` total/aktif/expired + rincian per protokol
-- `[ MAIN MENU ]` 01 akun · 02 layanan · 03 backup/restore · 04 domain & SlowDNS · 05 monitor user · 06 tools · 07 service on/off · 08 cek port
+- `[ MAIN MENU ]` 01 akun · 02 layanan · 03 backup/restore · 04 domain & SlowDNS · 05 monitor user · 06 tools · 07 service on/off · 08 cek port · 09 bot Telegram
 
 Layout menyesuaikan ukuran terminal: dua kolom (≥84 kolom), panel bertumpuk, atau satu panel
 status + menu untuk layar pendek. Tidak ada timer lisensi, tidak ada panggilan keluar.

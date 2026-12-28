@@ -5,16 +5,18 @@ Tampilan dasbor ala SC 1FORCR NEXUS. Semua data diambil lokal
 (/proc, df, systemctl, /etc/scft/accounts.json). Tanpa lisensi,
 tanpa timer kedaluwarsa, tanpa panggilan ke server luar.
 """
+import getpass
 import glob
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
 import time
 
-VERSION = "1.1"
+VERSION = "1.2"
 SCFT_DB = "/etc/scft/accounts.json"
 TRAFFIC_DB = "/var/lib/scft/traffic.json"
 BACKUP_DIR = "/root/backup"
@@ -307,9 +309,19 @@ def bot_user():
         u = b.get("username") or ""
         if u:
             return "@" + u.lstrip("@"), unit_active("scft-bot")
+        if b.get("token"):
+            return "@? (token ada)", unit_active("scft-bot")
     except (OSError, ValueError):
         pass
     return "", False
+
+
+def bot_cfg():
+    try:
+        with open("/etc/scft/bot.json") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {}
 
 
 def load_db():
@@ -364,10 +376,12 @@ FULL_MENU = [
     ("06", "Tools"),
     ("07", "Service ON/OFF"),
     ("08", "Info & Cek Port"),
+    ("09", "Bot Telegram"),
 ]
 SHORT_MENU = [
     ("01", "Akun"), ("02", "Layanan"), ("03", "Backup"), ("04", "Domain"),
     ("05", "Monitor"), ("06", "Tools"), ("07", "ON/OFF"), ("08", "Port"),
+    ("09", "Bot"),
 ]
 
 
@@ -794,6 +808,76 @@ def power_menu():
             show_out("SERVICE", rc, out or "%s %s ok" % (act, unit))
 
 
+def bot_menu():
+    while True:
+        sys.stdout.write("\033[2J\033[H")
+        w = max(46, min(shutil.get_terminal_size((80, 30)).columns - 1, 100))
+        b = bot_cfg()
+        tok = b.get("token") or ""
+        admins = b.get("admins") or []
+        user = b.get("username") or ""
+        on = unit_active("scft-bot")
+        lines = [
+            "Status  : %s" % (c("●AKTIF", GR) if on else c("●MATI", RD)),
+            "Bot     : %s" % (c("@" + user, OR) if user else
+                              (c("@? (token tersimpan)", OR) if tok else c("belum di-bind", DM))),
+            "Token   : %s" % (c(tok[:6] + "…" + tok[-4:], DM) if tok else "-"),
+            "Admin   : %s" % (", ".join(str(a) for a in admins) or "-"),
+            "",
+            "%s  Bind / ganti bot (token @BotFather + admin chat id)" % c("[1]", OR),
+            "%s  Tambah admin chat id" % c("[2]", OR),
+            "%s  Start / restart bot" % c("[3]", OR),
+            "%s  Stop bot" % c("[4]", OR),
+            "%s  Lihat log bot" % c("[5]", OR),
+            "%s  Unbind (hapus token & matikan)" % c("[6]", OR),
+            "%s  Kembali" % c("[0]", DM),
+        ]
+        print("\n".join(banner(w)))
+        print("\n".join(box("BOT TELEGRAM", lines, w)))
+        ch = pick()
+        if ch in ("0", "x", ""):
+            return
+        if ch == "1":
+            try:
+                new = getpass.getpass("  Token bot (disembunyikan): ").strip()
+            except (EOFError, KeyboardInterrupt):
+                print()
+                continue
+            if not new:
+                show_out("BIND BOT", 1, "token kosong")
+                continue
+            adm = ask("  Admin chat id (boleh kosong): ")
+            cmd = "scft bot --token %s" % shlex.quote(new)
+            if adm:
+                cmd += " --admin %s" % shlex.quote(adm)
+            rc, out = run(cmd, 45)
+            show_out("BIND BOT", rc, out)
+        elif ch == "2":
+            adm = ask("  Admin chat id baru: ")
+            if adm:
+                rc, out = run("scft bot --admin %s" % shlex.quote(adm), 45)
+                show_out("TAMBAH ADMIN", rc, out)
+        elif ch == "3":
+            rc, out = run("systemctl restart scft-bot", 30)
+            ok = unit_active("scft-bot")
+            show_out("START BOT", rc if ok else 1,
+                     out or ("scft-bot aktif" if ok else "scft-bot gagal start"))
+        elif ch == "4":
+            rc, out = run("systemctl stop scft-bot", 30)
+            show_out("STOP BOT", rc, out or "scft-bot dihentikan")
+        elif ch == "5":
+            _, out = run("journalctl -u scft-bot -n 30 --no-pager 2>/dev/null", 10)
+            show_out("LOG BOT", 0, out)
+        elif ch == "6":
+            if pick("  Hapus token & matikan bot? [y/n]: ") == "y":
+                run("systemctl disable --now scft-bot >/dev/null 2>&1")
+                try:
+                    os.remove("/etc/scft/bot.json")
+                except OSError:
+                    pass
+                show_out("UNBIND BOT", 0, "bot dihapus dan dimatikan")
+
+
 def info_menu():
     while True:
         sys.stdout.write("\033[2J\033[H")
@@ -831,7 +915,7 @@ def main():
         return 1
     while True:
         dashboard()
-        ch = pick("  » pilih [01-08/M/X]: ")
+        ch = pick("  » pilih [01-09/M/X]: ")
         if ch in ("x", "exit", "q"):
             print(c("\n  Sampai jumpa.\n", DM))
             return 0
@@ -842,7 +926,8 @@ def main():
         except ValueError:
             continue
         {"1": acct_menu, "2": service_menu, "3": backup_menu, "4": domain_menu,
-         "5": monitor_menu, "6": tools_menu, "7": power_menu, "8": info_menu}.get(ch, lambda: None)()
+         "5": monitor_menu, "6": tools_menu, "7": power_menu, "8": info_menu,
+         "9": bot_menu}.get(ch, lambda: None)()
 
 
 if __name__ == "__main__":
