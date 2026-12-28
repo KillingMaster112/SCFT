@@ -1,3 +1,8 @@
+## SlowDNS router dua protokol
+- `lib/slowdns_route.py` (systemd `scft-dnstt-route`, 127.0.0.1:11433): stream dnstt diawali `SSH-` -> dropbear :143, selain itu (HTTP/WebSocket) -> nginx :80. Satu NS domain melayani link SSH SlowDNS dan VLESS `slowdns=`.
+- `scft dnstt` menulis dua unit (`scft-dnstt-route` + `scft-dnstt` -> router); `--disable` mematikan keduanya.
+- Syarat publik: delegation NS `ns-<host>` harus ada (lelet.us.ci sudah ada) DAN UDP 53 inbound terbuka di security group; tanpa itu resolver publik gagal (`No Reachable Authority`).
+
 # Changelog
 
 ## v1.1.0 — 2026-12-28

@@ -38,6 +38,7 @@ NGINX_CF = "/etc/nginx/conf.d/scft.conf"
 ZIVPN_CF = "/etc/scft/zivpn.json"
 UDP_CF = "/opt/scft/udp/config.json"
 BIN = "/usr/local/lib/scft/bin"
+LIB = "/usr/local/lib/scft"
 LE_DIR = "/etc/letsencrypt/live"
 
 PORTS = {
@@ -597,7 +598,7 @@ def slowdns_state():
 
 def cmd_dnstt(args):
     if args.disable:
-        run("systemctl disable --now scft-dnstt >/dev/null 2>&1")
+        run("systemctl disable --now scft-dnstt scft-dnstt-route >/dev/null 2>&1")
         print("SlowDNS (dnstt) dimatikan")
         return
     db = load()
@@ -625,22 +626,39 @@ def cmd_dnstt(args):
         if r.returncode:
             raise SystemExit("gagal membuat kunci dnstt: %s" % (r.stderr or r.stdout).strip())
         os.chmod(key, 0o600)
-    unit = """[Unit]
-Description=SCFT SlowDNS dnstt (:53 -> dropbear)
+    route = """[Unit]
+Description=SCFT SlowDNS router (dnstt stream -> SSH / VLESS WS)
 After=network.target
 
 [Service]
 Type=simple
-ExecStart=%s/dnstt-server -udp :53 -privkey-file %s %s 127.0.0.1:143
+ExecStart=/usr/bin/python3 %s/slowdns_route.py
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target
+""" % LIB
+    unit = """[Unit]
+Description=SCFT SlowDNS dnstt (:53 -> router 11433)
+After=network.target scft-dnstt-route.service
+Wants=scft-dnstt-route.service
+
+[Service]
+Type=simple
+ExecStart=%s/dnstt-server -udp :53 -privkey-file %s %s 127.0.0.1:11433
 Restart=always
 RestartSec=2
 
 [Install]
 WantedBy=multi-user.target
 """ % (BIN, key, ns)
+    with open("/etc/systemd/system/scft-dnstt-route.service", "w") as f:
+        f.write(route)
     with open("/etc/systemd/system/scft-dnstt.service", "w") as f:
         f.write(unit)
-    run("systemctl daemon-reload; systemctl enable -q scft-dnstt; systemctl restart scft-dnstt")
+    run("systemctl daemon-reload; systemctl enable -q scft-dnstt-route scft-dnstt; "
+        "systemctl restart scft-dnstt-route; systemctl restart scft-dnstt")
     db["ns_domain"] = ns
     save(db)
     render(db)
@@ -649,7 +667,7 @@ WantedBy=multi-user.target
             pub = f.read().strip()
         print("SlowDNS aktif\nNS      : %s\nPubkey  : %s\nPort    : udp 53 %s" % (
             ns, pub if len(pub) <= 60 else pub[:57] + "...", "PUBLIK (cek firewall/security group)"))
-        print("Status  : dnstt-server menunggu query DNS untuk %s -> dropbear 127.0.0.1:143" % ns)
+        print("Status  : dnstt-server menunggu query DNS untuk %s -> router 11433 (SSH 143 / VLESS ws 80)" % ns)
     else:
         print("scft-dnstt GAGAL start; cek: journalctl -u scft-dnstt -n 20 --no-pager")
 
