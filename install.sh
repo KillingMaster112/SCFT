@@ -122,6 +122,8 @@ fi
 # 3. Aset biner SCFT (dari GitHub Release)
 # ============================================================
 log "Mengunduh aset SCFT dari GitHub"
+# hentikan layanan lama (pemasangan ulang) supaya biner tidak "Text file busy"
+systemctl stop scft-dropbear scft-sshws scft-xray scft-udpgw scft-zivpn scft-udpcustom scft-dnstt 2>/dev/null || true
 mkdir -p "$SCFT_DIR" /tmp/scft-asset
 fetch "$ASSET_URL" /tmp/scft-asset/scft.tar.gz
 echo "$ASSET_SHA  /tmp/scft-asset/scft.tar.gz" | sha256sum -c - >/dev/null || die "sha256 aset tidak cocok"
@@ -135,8 +137,8 @@ ok "xray, dropbear, zivpn, udp-custom, dnstt, badvpn-udpgw, sshws"
 # ============================================================
 log "Menyiapkan direktori, sertifikat, kunci SSH"
 mkdir -p "$SCFT_ETC/tls" "$SCFT_ETC/zivpn" /usr/local/etc/scft /opt/scft/udp
-cp "$SCFT_DIR/bin/udp-custom" /opt/scft/udp/udp-custom
-chmod 755 /opt/scft/udp/udp-custom
+install -m 755 "$SCFT_DIR/bin/udp-custom" /opt/scft/udp/udp-custom.new
+mv -f /opt/scft/udp/udp-custom.new /opt/scft/udp/udp-custom
 fetch "$REPO_RAW/lib/scft.py" /usr/local/bin/scft
 fetch "$REPO_RAW/lib/sshws.py" "$SCFT_DIR/sshws.py"
 chmod 755 /usr/local/bin/scft "$SCFT_DIR/sshws.py"
