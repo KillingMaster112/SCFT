@@ -287,14 +287,14 @@ EOF
 DNSTT_NS="$NS_DOMAIN"
 if [[ -n "$DNSTT_NS" ]]; then
     # port 53 sering dipegang systemd-resolved (127.0.0.53) -> matikan stub
-    if ss -lunH 2>/dev/null | awk '{print $5}' | grep -qE '(:|\.)53$'; then
+    if ss -lunH 2>/dev/null | awk '{print $4}' | grep -qE '(:|\.)53$'; then
         if systemctl is-active -q systemd-resolved 2>/dev/null; then
             mkdir -p /etc/systemd/resolved.conf.d
             printf '[Resolve]\nDNSStubListener=no\n' > /etc/systemd/resolved.conf.d/scft.conf
             systemctl restart systemd-resolved 2>/dev/null || true
             sleep 1
         fi
-        ss -lunH 2>/dev/null | awk '{print $5}' | grep -qE '(:|\.)53$' \
+        ss -lunH 2>/dev/null | awk '{print $4}' | grep -qE '(:|\.)53$' \
             && warn "port UDP 53 masih dipakai proses lain; SlowDNS mungkin gagal"
     fi
     "$SCFT_DIR/bin/dnstt-server" -gen-key -privkey-file "$SCFT_ETC/dnstt.key" \
