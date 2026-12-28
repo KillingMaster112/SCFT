@@ -1,43 +1,105 @@
-# SCFT — mirror GitHub installer SC 1FORCR NEXUS
+# SCFT — SSH & VPN server dari GitHub, tanpa lisensi
 
-Repo ini menyimpan salinan terpin dari installer vendor **1FORCR NEXUS (SC)** supaya pemasangan
-tidak lagi bergantung pada server vendor saat mengunduh (payload, Xray, dropbear, ZIVPN,
-udp-custom, dnstt, Node.js, modul npm, paket APT). Semua unduhan dipin ke rilis GitHub repo ini.
+SCFT adalah installer + pengelola server SSH/WebSocket + Xray (VMess/VLESS/Trojan) + UDP
+(ZiVPN, udp-custom, badvpn-udpgw) + SlowDNS (dnstt) yang **seluruh asetnya diunduh dari repo
+GitHub ini saja**. Tidak ada lisensi, tidak ada masa berlaku, tidak ada timer yang memanggil
+server vendor, dan tidak ada URL pihak ketiga saat pemasangan.
 
-Status: **tahap inventaris (v0.1)** — provenance dan peta dependensi sudah dicatat; `install.sh`
-mirror aset menyusul. Lihat `CHANGELOG.md`.
+```
+curl -fsSL https://raw.githubusercontent.com/KillingMaster112/SCFT/main/install.sh | bash -s -- \
+    --domain vpn.contoh.com --ns-domain ns.vpn.contoh.com
+```
 
-## Asal-usul
+Tanpa argumen: `bash install.sh` → pakai self-signed, SlowDNS nonaktif.
 
-| Berkas | Sumber | SHA-256 |
+## Isi repo
+
+| Berkas | Fungsi |
+|---|---|
+| `install.sh` | installer 9 langkah: cek sistem → dependensi → aset → sertifikat/kunci → unit systemd → config → TLS → start → ringkasan |
+| `lib/scft.py` | pengelola akun + penulis config xray/nginx/zivpn/udp-custom/banner |
+| `lib/sshws.py` | mux WebSocket → TCP dropbear (stdlib Python, tanpa dependensi) |
+| release `bin-v1` | `scft-bin-v1.tar.gz` (biner + lib) dan `scft-deps-noble-amd64.tar.gz` (paket APT offline) |
+| `docs/PROVENANCE.md`, `docs/DEPENDENCIES.md` | asal-usul biner & peta dependensi |
+| `THIRD_PARTY.md` | lisensi pihak ketiga (tidak ada lisensi SCFT yang perlu diaktivasi) |
+
+## Opsi installer
+
+- `--domain D` — domain utama; sertifikat Let's Encrypt via `certbot --standalone` (gagal → self-signed)
+- `--ns-domain N` — NS domain SlowDNS/dnstt; installer membuat kunci dnstt dan mengaktifkan `scft-dnstt`
+  (melepas stub `systemd-resolved` bila memegang UDP 53)
+- `--email E` — email certbot (default `admin@D`)
+- `--self-signed` — paksa self-signed (lewati certbot)
+
+## Port & protokol
+
+| Layanan | Port | Keterangan |
 |---|---|---|
-| `nexus-installer.sh` | `https://autosc.1forcrkuota.com/i` | `718cfc47e5e288675d50719ec9b504436a0e7e9e6216735c47466c4ac36d19f6` |
-| `setup-autoscript-compat.sh` | payload vendor (`X-SC-Key` dari bootstrap) | `d647620f84469026205a2e177c51465f191c8b1e5a75127873dffdc942e051be` |
+| SSH dropbear | 143 (langsung), 109 (lokal) | 109 hanya backend WS |
+| SSH-WS | 80 & 443 path `/ssh`, atau langsung 8880 | WS polos di 8880 |
+| Xray | 80/443 path `/vless` `/vmess` `/trojan` | WS di 80, WSS (TLS 1.2/1.3) di 443 |
+| badvpn-udpgw | 127.0.0.1:7300 | forward UDP via SSH |
+| ZiVPN | UDP 5667 | auth password |
+| udp-custom | UDP 36712 | auth password |
+| SlowDNS dnstt | UDP 53 | aktif bila `--ns-domain` diisi |
 
-Diunduh 2026-12-28 15:28 WIB. Detail: `docs/PROVENANCE.md`.
+Backend Xray (`10001` vless, `10002` vmess, `10003` trojan) hanya mendengar di 127.0.0.1 dan
+dipasang di belakang nginx. Tidak ada GeoIP: routing blokir CIDR privat ditulis langsung.
 
-## Batasan yang tidak bisa dihilangkan
+## Kelola akun
 
-Installer vendor memakai **lisensi ber-lease**: klien memanggil
-`https://autosc.1forcrkuota.com/sc1forcr/license/activate`, lalu lease ditandatangani Ed25519 dan
-diperiksa `sc-1forcr-license-guard.timer` tiap 15 menit (`LICENSE_LEASE_REQUIRED=1`). Verifikasi
-tanda tangan memakai public key yang tertanam di payload.
+```
+scft add budi 30        # buat akun 30 hari (password & UUID acak)
+scft add siti 7 --password rahasia
+scft list               # tabel akun
+scft info budi          # detail koneksi (SSH, WS, Xray, ZiVPN, Voice)
+scft renew budi 30      # perpanjang dari hari ini
+scft del budi           # hapus akun + user sistem
+scft expire             # kunci akun lewat masa aktif (usermod -L, keluarkan dari xray)
+scft render             # tulis ulang semua config + banner
+scft set-domain vpn2.contoh.com
+```
 
-Karena itu "tanpa koneksi luar" di repo ini berarti: **hanya aset yang dimirror**. Validasi lisensi
-tetap memanggil server vendor, dan tanpa itu installer menolak jalan. Bypass guard lisensi tidak
-termasuk lingkup repo ini.
+`scft-expire.timer` berjalan tiap jam: akun lewat tanggal `expiry` dikunci di `/etc/shadow` dan
+dihapus dari daftar klien Xray; `scft renew` membukanya kembali.
 
-## Pengecualian lain
+Semua data ada di `/etc/scft/accounts.json` (mode 600). Tidak ada panggilan jaringan dari `scft`.
 
-- Let's Encrypt (ACME) untuk sertifikat TLS.
-- Repo APT distro bila arsip `setup-deps` tidak dipakai (non-Ubuntu 24.04 amd64).
-- Timer update vendor (`sc-1forcr-pull-update`, `sc-1forcr-god-update`,
-  `sc-1forcr-pull-summary-update`, `sc-1forcr-online-notify`) memanggil balik vendor; installer
-  mirror harus menonaktifkannya.
+## Berkas penting
 
-## Dokumen
+- `/etc/scft/` — `accounts.json`, `banner`, `tls/{cert,key}.pem`, `zivpn/`, `dnstt.key|pub`, kunci host dropbear
+- `/usr/local/lib/scft/{bin,lib}/` — biner & pustaka terpin
+- `/usr/local/etc/scft/xray.json` — config Xray
+- `/etc/nginx/conf.d/scft.conf` — site nginx (HTTP 80 + HTTPS 443)
+- `/opt/scft/udp/` — udp-custom + `config.json`
+- unit: `scft-{dropbear,sshws,xray,udpgw,zivpn,udpcustom,dnstt}.service`, `scft-expire.timer`
 
-- `docs/PROVENANCE.md` — asal berkas, waktu unduh, hash.
-- `docs/DEPENDENCIES.md` — peta semua host luar yang dipanggil payload + rencana pin.
-- `THIRD_PARTY.md` — binary pihak ketiga dan status izin redistribusi.
-- `VERIFICATION.md` — apa yang sudah dan belum dibuktikan.
+## Tanpa lisensi / tanpa expiry
+
+- Tidak ada token, lease, atau `license-guard`; semua fitur menyala lokal.
+- Tidak ada `pull-update`, `god-update`, `online-notify`, atau callback vendor.
+- Satu-satunya lalu lintas keluar saat instalasi: download dari `github.com` /
+  `raw.githubusercontent.com` (aset, `install.sh`, `lib/*.py`) dan — bila `--domain` —
+  Let's Encrypt untuk sertifikat.
+
+## Asal-usul biner (v1.0.0, rilis `bin-v1`)
+
+| Biner | Sumber |
+|---|---|
+| `xray` | rilis Xray 26.11.9 (x86_64) yang sama dengan paket SC 1FORCR terpasang |
+| `dropbear`, `dropbearkey` | 2022.83 |
+| `badvpn-udpgw` | build badvpn (520.496 B) |
+| `zivpn` | 1.4.9 |
+| `udp-custom` | dari paket SC |
+| `dnstt-server` | dibangun dari sumber `https://github.com/Mygod/dnstt` commit `17aa1fe` (Go 1.27) |
+| `lib/*.so` | libgmp, libtomcrypt, libtommath, libz (Ubuntu 24.04 x86_64) |
+
+Detail & sha256: `docs/PROVENANCE.md`. Paket APT offline berasal dari cache paket Ubuntu 24.04
+yang sama dengan yang dipakai ScDim (`scft-deps-noble-amd64.tar.gz`).
+
+## Riwayat awal (v0.1)
+
+Versi 0.1 hanya mencatat provenance installer vendor 1FORCR NEXUS:
+`nexus-installer.sh` (`https://autosc.1forcrkuota.com/i`, sha256 `718cfc47…69d19f6`) dan
+`setup-autoscript-compat.sh` (sha256 `d647620f…c942e051be`). Catatan lengkap ada di
+`docs/PROVENANCE.md`.
