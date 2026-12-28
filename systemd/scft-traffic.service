@@ -1,0 +1,7 @@
+[Unit]
+Description=SCFT traffic sampler (local, no network)
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 /usr/local/lib/scft/traffic.py

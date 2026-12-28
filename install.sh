@@ -143,6 +143,18 @@ fetch "$REPO_RAW/lib/scft.py" /usr/local/bin/scft
 fetch "$REPO_RAW/lib/sshws.py" "$SCFT_DIR/sshws.py"
 chmod 755 /usr/local/bin/scft "$SCFT_DIR/sshws.py"
 
+# menu SC NEXUS + sampler trafik lokal (tanpa jaringan)
+install -d -m 755 /usr/local/lib/scft /usr/local/sbin
+fetch "$REPO_RAW/lib/menu.py" /usr/local/sbin/menu
+fetch "$REPO_RAW/lib/traffic.py" /usr/local/lib/scft/traffic.py
+install -m 755 /usr/local/sbin/menu
+install -m 644 /usr/local/lib/scft/traffic.py
+fetch "$REPO_RAW/systemd/scft-traffic.service" /etc/systemd/system/scft-traffic.service
+fetch "$REPO_RAW/systemd/scft-traffic.timer" /etc/systemd/system/scft-traffic.timer
+install -d -m 755 /etc/profile.d
+fetch "$REPO_RAW/etc/profile.d/scft-auto-menu.sh" /etc/profile.d/scft-auto-menu.sh
+chmod 644 /etc/profile.d/scft-auto-menu.sh
+
 # sertifikat self-signed (fallback TLS & cert zivpn)
 CN="${DOMAIN:-scft.local}"
 if [[ ! -s "$SCFT_ETC/tls/cert.pem" ]]; then
@@ -364,11 +376,11 @@ fi
 log "Menjalankan layanan"
 systemctl daemon-reload
 systemctl enable -q scft-dropbear scft-sshws scft-xray scft-udpgw scft-zivpn scft-udpcustom >/dev/null 2>&1 || true
-systemctl enable -q scft-expire.timer >/dev/null 2>&1 || true
+systemctl enable -q scft-expire.timer scft-traffic.timer >/dev/null 2>&1 || true
 for s in scft-dropbear scft-sshws scft-xray scft-udpgw scft-zivpn scft-udpcustom nginx; do
     systemctl restart "$s" || warn "layanan $s gagal mulai"
 done
-systemctl start scft-expire.timer || true
+systemctl start scft-expire.timer scft-traffic.timer || true
 if [[ -n "$DNSTT_NS" ]]; then
     systemctl enable -q scft-dnstt >/dev/null 2>&1 || true
     systemctl restart scft-dnstt || warn "scft-dnstt gagal mulai (port 53 dipakai?)"
@@ -400,6 +412,9 @@ cat <<EOF
   ZiVPN    : UDP 5667
   Voice    : UDP 36712
   SlowDNS  : ${DNSTT_NS:-nonaktif (pakai --ns-domain)}
+
+  Menu: ketik `menu` (atau otomatis muncul saat login SSH root)
+  Matikan menu otomatis sementara: export SCFT_MENU_OFF=1
 
   Kelola akun:
     scft add budi 30     → buat akun 30 hari

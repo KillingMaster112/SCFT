@@ -1,5 +1,15 @@
 # Changelog
 
+## v1.0.1 — 2026-12-28
+
+- Menu terminal **SC NEXUS** (`lib/menu.py` → `/usr/local/sbin/menu`): dasbor ala SC 1FORCR NEXUS
+  (SERVER / NETWORK / TRAFFIC / SERVICES / ACCOUNTS / MAIN MENU) + 8 submenu fungsional
+  (akun, layanan, backup-restore, ganti domain, monitor user, tools, service on/off, cek port).
+  Layout adaptif: dua kolom, bertumpuk, atau satu panel status untuk terminal pendek.
+- `lib/traffic.py` + `scft-traffic.timer`: sampler trafik bulanan lokal ke `/var/lib/scft/traffic.json`.
+- `/etc/profile.d/scft-auto-menu.sh`: menu terbuka otomatis saat login SSH root (`SCFT_MENU_OFF=1` melewati).
+- `install.sh`: memasang menu, sampler, timer, dan hook profil.
+
 ## v1.0.0 — 2026-12-28
 
 Rilis pertama yang bisa dipasang mandiri: seluruh aset dari repo ini, tanpa lisensi/expiry.

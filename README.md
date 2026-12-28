@@ -19,6 +19,10 @@ Tanpa argumen: `bash install.sh` → pakai self-signed, SlowDNS nonaktif.
 | `install.sh` | installer 9 langkah: cek sistem → dependensi → aset → sertifikat/kunci → unit systemd → config → TLS → start → ringkasan |
 | `lib/scft.py` | pengelola akun + penulis config xray/nginx/zivpn/udp-custom/banner |
 | `lib/sshws.py` | mux WebSocket → TCP dropbear (stdlib Python, tanpa dependensi) |
+| `lib/menu.py` | menu terminal **SC NEXUS** (`/usr/local/sbin/menu`): dasbor + kelola akun/layanan/backup |
+| `lib/traffic.py` | sampler trafik bulanan lokal ke `/var/lib/scft/traffic.json` (systemd timer) |
+| `systemd/scft-traffic.*` | unit sampler trafik (tiap 60 detik, tanpa jaringan) |
+| `etc/profile.d/scft-auto-menu.sh` | buka menu otomatis saat login SSH root (lewati dengan `SCFT_MENU_OFF=1`) |
 | release `bin-v1` | `scft-bin-v1.tar.gz` (biner + lib) dan `scft-deps-noble-amd64.tar.gz` (paket APT offline) |
 | `docs/PROVENANCE.md`, `docs/DEPENDENCIES.md` | asal-usul biner & peta dependensi |
 | `THIRD_PARTY.md` | lisensi pihak ketiga (tidak ada lisensi SCFT yang perlu diaktivasi) |
@@ -64,6 +68,24 @@ scft set-domain vpn2.contoh.com
 dihapus dari daftar klien Xray; `scft renew` membukanya kembali.
 
 Semua data ada di `/etc/scft/accounts.json` (mode 600). Tidak ada panggilan jaringan dari `scft`.
+
+## Menu SC NEXUS
+
+```
+menu            # dasbor + menu interaktif (otomatis saat login SSH root)
+```
+
+Dasbor meniru tampilan SC 1FORCR NEXUS, seluruh angkanya lokal:
+
+- `[ SERVER ]` OS, kernel, CPU (dari `/proc/stat`), RAM, disk, uptime
+- `[ NETWORK ]` domain, IP lokal, antarmuka, host
+- `[ TRAFFIC ]` total bulan berjalan (sampler `scft-traffic.timer`) + kecepatan sesaat
+- `[ SERVICES ]` status `ssh`, `scft-dropbear`, `scft-sshws`, `scft-xray`, `scft-udpgw`, `scft-zivpn`, `scft-udpcustom`, `nginx`
+- `[ ACCOUNTS ]` total/aktif/expired + rincian per protokol
+- `[ MAIN MENU ]` 01 akun · 02 layanan · 03 backup/restore · 04 ganti domain · 05 monitor user · 06 tools · 07 service on/off · 08 cek port
+
+Layout menyesuaikan ukuran terminal: dua kolom (≥84 kolom), panel bertumpuk, atau satu panel
+status + menu untuk layar pendek. Tidak ada timer lisensi, tidak ada panggilan keluar.
 
 ## Berkas penting
 
