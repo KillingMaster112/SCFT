@@ -111,7 +111,7 @@ def write_xray(db, users):
     inbounds = []
     for proto, port in XRAY_PORTS.items():
         if proto == "vless":
-            clients = [{"id": u["uuid"], "email": n, "encryption": "none"} for n, u in live]
+            clients = [{"id": u["uuid"], "email": n} for n, u in live]
             settings = {"clients": clients, "decryption": "none"}
             if not clients:
                 settings["clients"] = []
