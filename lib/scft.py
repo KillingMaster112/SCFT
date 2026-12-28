@@ -596,6 +596,20 @@ def slowdns_state():
     return ns, pub, act
 
 
+def udp53_bypass():
+    """udp-custom menyuntik DNAT 'udp 1-65535 -> 36712' tiap start dan menelan DNS :53.
+    Pasang bypass RETURN untuk UDP 53 (runtime + drop-in agar bertahan setelah restart/boot)."""
+    nftg = "nft list table ip nat 2>/dev/null | grep -q 'udp dport 53 return'"
+    dd = "/etc/systemd/system/scft-udpcustom.service.d"
+    os.makedirs(dd, exist_ok=True)
+    with open(dd + "/10-slowdns.conf", "w") as f:
+        f.write("[Service]\nExecStartPost=/bin/sh -c 'sleep 1; " + nftg +
+                " || nft insert rule ip nat PREROUTING udp dport 53 return'\n")
+    if run(nftg).returncode != 0:
+        run("nft insert rule ip nat PREROUTING udp dport 53 return")
+    run("systemctl daemon-reload")
+
+
 def cmd_dnstt(args):
     if args.disable:
         run("systemctl disable --now scft-dnstt scft-dnstt-route >/dev/null 2>&1")
@@ -617,7 +631,8 @@ def cmd_dnstt(args):
             run("ln -sf /run/systemd/resolve/resolv.conf /etc/resolv.conf; "
                 "systemctl restart systemd-resolved")
             time.sleep(1)
-        if run("ss -lunH | awk '{print $4}' | grep -qE '(:|\\.)53$'").returncode == 0:
+        if run("ss -lunH | awk '{print $4}' | grep -qE '(:|\\.)53$'").returncode == 0 \
+                and run("ss -lunpH | grep -q dnstt-server").returncode != 0:
             print("PERINGATAN: UDP 53 masih dipakai proses lain, dnstt bisa gagal start")
     key, pubf = SCFT + "/dnstt.key", SCFT + "/dnstt.pub"
     if not (os.path.isfile(key) and os.path.isfile(pubf)):
@@ -657,6 +672,7 @@ WantedBy=multi-user.target
         f.write(route)
     with open("/etc/systemd/system/scft-dnstt.service", "w") as f:
         f.write(unit)
+    udp53_bypass()
     run("systemctl daemon-reload; systemctl enable -q scft-dnstt-route scft-dnstt; "
         "systemctl restart scft-dnstt-route; systemctl restart scft-dnstt")
     db["ns_domain"] = ns

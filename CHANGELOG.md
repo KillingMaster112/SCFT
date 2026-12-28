@@ -5,6 +5,18 @@
 
 # Changelog
 
+## SlowDNS: bypass DNAT udp-custom untuk UDP 53
+
+- Penyebab SlowDNS tidak pernah menjawab dari luar: service `scft-udpcustom` menyuntik
+  `nft` DNAT `udp dport 1-65535 -> :36712` di PREROUTING setiap start, sehingga query DNS
+  masuk ke udp-custom, bukan ke dnstt-server (port 53 lokal tetap jawab karena lewat `lo`).
+- `scft dnstt` kini memanggil `udp53_bypass()`: rules `udp dport 53 return` di PREROUTING
+  + drop-in `scft-udpcustom.service.d/10-slowdns.conf` (ExecStartPost) agar bypass tetap
+  terpasang setelah udp-custom restart/boot.
+- `/etc/iptables/rules.v4`: baris DNAT 36712 dihapus, ditambah RETURN untuk UDP 53.
+- Peringatan "UDP 53 masih dipakai proses lain" tidak lagi muncul saat dnstt-server sendiri
+  yang memegang port 53.
+
 ## v1.1.0 — 2026-12-28
 
 - **Bot Telegram** (`lib/bot.py`, `scft-bot.service`): `/trial [jam]`, `/add`, `/list`, `/info`,
