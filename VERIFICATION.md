@@ -27,9 +27,33 @@ Instalasi dijalankan dengan perintah yang sama seperti pengguna:
   `16.178.139.208`) pada 2026-12-28 15:39-15:54 WIB; layar akhir `INSTALL SELESAI V.1FSC.225`;
   license guard `lease-fresh`. (Hanya relevan sebagai asal-usul biner; SCFT tidak memakai lisensi.)
 
+## v1.0.0 — uji produksi di VPS `16.178.139.208` (`syd.lelet.us.ci`), Ubuntu 24.04 amd64, 2026-12-28
+
+SC 1FORCR NEXUS dihapus lebih dulu (unit, timer, drop-in, xray.service, nginx conf, haproxy hook, `/opt/sc-1forcr`, `/usr/local/lib/sc-1forcr`, sisa aturan iptables/ip6tables), lalu SCFT dipasang penuh langsung di host (bukan container) memakai `install.sh` dari GitHub.
+
+| Uji | Hasil |
+|---|---|
+| Unit `scft-*` + `nginx` | semua `active`, `systemctl --failed` kosong, tidak ada entri `err` di journal 30 menit terakhir |
+| Semua URL di `install.sh`/`lib` | hanya `raw.githubusercontent.com/KillingMaster112/SCFT/main` dan `github.com/KillingMaster112/SCFT/releases/download/bin-v1`; tidak ada `api.ipify.org` atau host lain |
+| Aset rilis | kedua tarball + `install.sh` di `main` → HTTP 200 (sha `install.sh` remote = lokal `fce42496…caae8e`) |
+| Endpoint TLS 443 (HTTP/1.1) | `/vless`, `/vmess`, `/trojan`, `/ssh` → `101 Switching Protocols` |
+| `http://syd.lelet.us.ci/` | `SCFT OK` |
+| Dropbear 143 | banner `SSH-2.0-dropbear_2022.83` |
+| `xray run -test` | `Configuration OK` (hanya warning `freedom.domainStrategy` deprecated) |
+| `scft link uji30` | akun, pass, UUID, expiry + SSH/WS/UDPGW/ZIVPN/VOICE/VMess/VLESS/Trojan keluar lengkap |
+| `scft-expire.timer` | aktif (18:00 WIB), satu-satunya timer SCFT |
+| Sisa 1FORCR | tidak ada unit/berkas/aturan yang tersisa |
+
+### Kendala / catatan yang masih ada
+
+- Sertifikat TLS memakai Let's Encrypt lewat `certbot` (`certbot.timer` aktif). ACME dan DNS tetap butuh jaringan luar — hanya berlaku untuk penerbitan sertifikat, bukan untuk unduhan bahan instalasi.
+- Bundel APT offline `scft-deps-noble-amd64.tar.gz` hanya untuk Ubuntu 24.04 amd64. Di distro lain `install.sh` jatuh ke `apt-get` daring.
+- Uji klien VPN nyata (v2rayN/HTTP Injector) end-to-end lewat TLS domain belum dilakukan; verifikasi baru sampai `101` + config OK.
+- ZiVPN dan udp-custom baru terbukti bind port dan `active`, belum uji forward byte nyata.
+- `lib/scft.py` diuji di Python 3.12 (Ubuntu 24.04) saja.
+
 ## Belum dibuktikan
 
-- Uji di VPS produksi `16.178.139.208` (baru di container; VPS itu masih menjalankan SC 1FORCR).
 - Uji klien nyata (v2rayN/HTTP Injector) end-to-end lewat TLS domain & sertifikat Let's Encrypt.
 - Uji chroot tanpa jaringan seperti VVPS.
 - ZiVPN balas koneksi klien nyata dan udp-custom forwarding byte nyata (baru bind port & active).
