@@ -221,9 +221,8 @@ server {
 }
 
 server {
-    listen 443 ssl;
-    listen [::]:443 ssl;
-    http2 on;
+    listen 443 ssl http2;
+    listen [::]:443 ssl http2;
     server_name %(dom)s;
     ssl_certificate %(cert)s;
     ssl_certificate_key %(key)s;
