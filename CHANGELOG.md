@@ -14,7 +14,14 @@
   non-TLS 80/8080/2052/2086/2095.
 - Masa aktif per menit (`created_at`/`expires_at` di `accounts.json`), `scft add NAMA --hours 1`;
   `scft-expire.timer` tiap 5 menit.
-- Perintah baru: `scft bot`, `scft geo`, `scft set-ns-domain`; `scft init --ns-domain`.
+- Perintah baru: `scft bot`, `scft dnstt --ns`, `scft geo`, `scft set-ns-domain`;
+  `scft init --ns-domain`.
+- **Dasbor SC NEXUS v1.1**: panel NETWORK menampilkan NS SlowDNS + status ●ON/●OFF dan bot
+  Telegram; SERVICES menambah DNSTT; `[04]` jadi "Domain & SlowDNS" (ubah domain, ubah NS,
+  aktifkan/restart/matikan dnstt); INFO & CEK PORT menampilkan 53/udp, NS, dan pubkey;
+  parsing port diperbaiki agar port UDP (53, 5667, 36712) ikut terbaca.
+- SlowDNS label hi-lite: `scft dnstt --ns ns-syd.lelet.us.ci` menyiapkan kunci, unit
+  `scft-dnstt.service`, dan seksi SLOWDNS di kartu akun.
 
 ## v1.0.1 — 2026-12-28
 

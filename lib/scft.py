@@ -25,6 +25,7 @@ import random
 import string
 import subprocess
 import sys
+import time
 import uuid
 from urllib import request as urlreq
 
@@ -568,6 +569,79 @@ def cmd_set_ns_domain(args):
     print("ns domain: %s" % args.ns_domain)
 
 
+def slowdns_state():
+    """(ns_domain, pubkey, aktif) untuk dasbor/status."""
+    db = load()
+    ns = db.get("ns_domain") or ""
+    pub = ""
+    try:
+        with open(SCFT + "/dnstt.pub") as f:
+            pub = f.read().strip()
+    except OSError:
+        pass
+    act = run("systemctl is-active --quiet scft-dnstt").returncode == 0
+    return ns, pub, act
+
+
+def cmd_dnstt(args):
+    if args.disable:
+        run("systemctl disable --now scft-dnstt >/dev/null 2>&1")
+        print("SlowDNS (dnstt) dimatikan")
+        return
+    db = load()
+    ns = (args.ns or db.get("ns_domain") or "").strip()
+    if not ns:
+        raise SystemExit("ns domain belum ada: scft dnstt --ns ns.contoh.com")
+    server = BIN + "/dnstt-server"
+    if not os.path.isfile(server):
+        raise SystemExit("dnstt-server belum terpasang: %s" % server)
+    # port 53 dipakai systemd-resolved (stub 127.0.0.53)? matikan stub-nya
+    if run("ss -lunH | awk '{print $4}' | grep -qE '(:|\\.)53$'").returncode == 0:
+        if run("systemctl is-active -q systemd-resolved").returncode == 0:
+            os.makedirs("/etc/systemd/resolved.conf.d", exist_ok=True)
+            with open("/etc/systemd/resolved.conf.d/scft.conf", "w") as f:
+                f.write("[Resolve]\nDNSStubListener=no\nDNS=1.1.1.1 8.8.8.8\n")
+            run("ln -sf /run/systemd/resolve/resolv.conf /etc/resolv.conf; "
+                "systemctl restart systemd-resolved")
+            time.sleep(1)
+        if run("ss -lunH | awk '{print $4}' | grep -qE '(:|\\.)53$'").returncode == 0:
+            print("PERINGATAN: UDP 53 masih dipakai proses lain, dnstt bisa gagal start")
+    key, pubf = SCFT + "/dnstt.key", SCFT + "/dnstt.pub"
+    if not (os.path.isfile(key) and os.path.isfile(pubf)):
+        r = subprocess.run([server, "-gen-key", "-privkey-file", key, "-pubkey-file", pubf],
+                           capture_output=True, text=True)
+        if r.returncode:
+            raise SystemExit("gagal membuat kunci dnstt: %s" % (r.stderr or r.stdout).strip())
+        os.chmod(key, 0o600)
+    unit = """[Unit]
+Description=SCFT SlowDNS dnstt (:53 -> dropbear)
+After=network.target
+
+[Service]
+Type=simple
+ExecStart=%s/dnstt-server -udp :53 -privkey-file %s %s 127.0.0.1:143
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target
+""" % (BIN, key, ns)
+    with open("/etc/systemd/system/scft-dnstt.service", "w") as f:
+        f.write(unit)
+    run("systemctl daemon-reload; systemctl enable -q scft-dnstt; systemctl restart scft-dnstt")
+    db["ns_domain"] = ns
+    save(db)
+    render(db)
+    if run("systemctl is-active --quiet scft-dnstt").returncode == 0:
+        with open(pubf) as f:
+            pub = f.read().strip()
+        print("SlowDNS aktif\nNS      : %s\nPubkey  : %s\nPort    : udp 53 %s" % (
+            ns, pub if len(pub) <= 60 else pub[:57] + "...", "PUBLIK (cek firewall/security group)"))
+        print("Status  : dnstt-server menunggu query DNS untuk %s -> dropbear 127.0.0.1:143" % ns)
+    else:
+        print("scft-dnstt GAGAL start; cek: journalctl -u scft-dnstt -n 20 --no-pager")
+
+
 def cmd_geo(args):
     db = load()
     db.pop("geo", None)
@@ -685,6 +759,11 @@ def main():
     p = sub.add_parser("set-ns-domain")
     p.add_argument("ns_domain")
     p.set_defaults(fn=cmd_set_ns_domain)
+
+    p = sub.add_parser("dnstt")
+    p.add_argument("--ns", default="")
+    p.add_argument("--disable", action="store_true")
+    p.set_defaults(fn=cmd_dnstt)
 
     p = sub.add_parser("geo")
     p.set_defaults(fn=cmd_geo)

@@ -438,6 +438,7 @@ cat <<EOF
     scft add budi 30     → buat akun 30 hari
     scft add trial1 --hours 1 → akun 1 jam (trial)
     scft bot --token T --admin ID → aktifkan bot Telegram
+    scft dnstt --ns ns.contoh.com → aktifkan SlowDNS (dnstt)
     scft list            → daftar akun
     scft info budi       → detail koneksi
     scft renew budi 30   → perpanjang

@@ -106,14 +106,35 @@ menu            # dasbor + menu interaktif (otomatis saat login SSH root)
 Dasbor meniru tampilan SC 1FORCR NEXUS, seluruh angkanya lokal:
 
 - `[ SERVER ]` OS, kernel, CPU (dari `/proc/stat`), RAM, disk, uptime
-- `[ NETWORK ]` domain, IP lokal, antarmuka, host
+- `[ NETWORK ]` domain, NS SlowDNS (+status ●ON/●OFF), bot Telegram, IP lokal, antarmuka, host
 - `[ TRAFFIC ]` total bulan berjalan (sampler `scft-traffic.timer`) + kecepatan sesaat
-- `[ SERVICES ]` status `ssh`, `scft-dropbear`, `scft-sshws`, `scft-xray`, `scft-udpgw`, `scft-zivpn`, `scft-udpcustom`, `nginx`
+- `[ SERVICES ]` status `ssh`, `scft-dropbear`, `scft-sshws`, `scft-xray`, `scft-udpgw`, `scft-zivpn`, `scft-udpcustom`, `nginx`, `scft-dnstt`
 - `[ ACCOUNTS ]` total/aktif/expired + rincian per protokol
-- `[ MAIN MENU ]` 01 akun · 02 layanan · 03 backup/restore · 04 ganti domain · 05 monitor user · 06 tools · 07 service on/off · 08 cek port
+- `[ MAIN MENU ]` 01 akun · 02 layanan · 03 backup/restore · 04 domain & SlowDNS · 05 monitor user · 06 tools · 07 service on/off · 08 cek port
 
 Layout menyesuaikan ukuran terminal: dua kolom (≥84 kolom), panel bertumpuk, atau satu panel
 status + menu untuk layar pendek. Tidak ada timer lisensi, tidak ada panggilan keluar.
+
+## SlowDNS (dnstt)
+
+```
+scft dnstt --ns ns-syd.lelet.us.ci   # buat kunci (bila belum), tulis unit, aktifkan, set NS domain
+scft dnstt --disable                  # matikan
+```
+
+Perintah ini idempoten: kunci `dnstt.key`/`dnstt.pub` dipakai ulang, `scft-dnstt.service`
+ditulis ulang, lalu status diverifikasi. Setelah aktif, kartu akun menampilkan seksi `SLOWDNS`
+(NS + Pubkey) dan link `SlowDNS (dnstt)`. Dasbor SC NEXUS menampilkan NS domain di panel
+`NETWORK`, `INFO & CEK PORT` (baris 53/udp), dan menu `[04] Domain & SlowDNS`.
+
+Syarat agar SlowDNS bisa dipakai dari luar (bukan diatur SCFT):
+
+1. **Delegasi DNS**: `ns-syd.lelet.us.ci` harus punya NS record yang menunjuk ke server ini
+   (di Cloudflare: NS record `ns-syd` → `ns-syd.lelet.us.ci`, plus A record
+   `ns-syd.lelet.us.ci` → IP publik VPS sebagai glue).
+2. **Port UDP 53 terbuka** ke IP publik VPS di firewall/security group.
+3. Pubkey dan NS domain dari kartu akun dimasukkan ke aplikasi klien SlowDNS (bot/Satella-style
+   client mendukung parameter `slowdns=` dan `slowdnskey=`).
 
 ## Berkas penting
 

@@ -14,7 +14,7 @@ import subprocess
 import sys
 import time
 
-VERSION = "1.0"
+VERSION = "1.1"
 SCFT_DB = "/etc/scft/accounts.json"
 TRAFFIC_DB = "/var/lib/scft/traffic.json"
 BACKUP_DIR = "/root/backup"
@@ -27,6 +27,7 @@ UNITS = [
     ("ZIVPN", "scft-zivpn"),
     ("UDPHC", "scft-udpcustom"),
     ("NGINX", "nginx"),
+    ("DNSTT", "scft-dnstt"),
 ]
 PORTS = [
     ("443", "tcp", "TLS / WS (nginx)"),
@@ -36,7 +37,8 @@ PORTS = [
     ("8880", "tcp", "SSH-WS"),
     ("5667", "udp", "ZIVPN"),
     ("36712", "udp", "UDP custom"),
-    ("7300", "udp", "UDPGW"),
+    ("7300", "tcp", "UDPGW"),
+    ("53", "udp", "SlowDNS dnstt"),
 ]
 
 RESET = "\033[0m"
@@ -285,6 +287,31 @@ def unit_active(unit):
     return rc == 0
 
 
+def slowdns():
+    """(ns_domain, pubkey, aktif) SlowDNS/dnstt."""
+    db = load_db()
+    ns = db.get("ns_domain") or ""
+    pub = ""
+    try:
+        with open("/etc/scft/dnstt.pub") as f:
+            pub = f.read().strip()
+    except OSError:
+        pass
+    return ns, pub, unit_active("scft-dnstt")
+
+
+def bot_user():
+    try:
+        with open("/etc/scft/bot.json") as f:
+            b = json.load(f)
+        u = b.get("username") or ""
+        if u:
+            return "@" + u.lstrip("@"), unit_active("scft-bot")
+    except (OSError, ValueError):
+        pass
+    return "", False
+
+
 def load_db():
     try:
         with open(SCFT_DB) as f:
@@ -332,7 +359,7 @@ FULL_MENU = [
     ("01", "Manajemen Akun"),
     ("02", "Layanan & Status"),
     ("03", "Backup & Restore"),
-    ("04", "Ganti Domain"),
+    ("04", "Domain & SlowDNS"),
     ("05", "Monitor User"),
     ("06", "Tools"),
     ("07", "Service ON/OFF"),
@@ -386,9 +413,13 @@ def dashboard():
         "Disk   : %s/%s (%d%%)" % (human(du), human(dtot), pct(du, dtot)),
         "Uptime : %s" % uptime_str(),
     ]
+    nsdom, nspub, nsact = slowdns()
+    buser, buact = bot_user()
     net = [
         "IP     : %s" % local_ip(),
         "Domain : %s" % dom,
+        "NS     : %s %s" % (nsdom or "-", c("●ON", GR) if nsact else c("●OFF", RD)),
+        "Bot    : %s" % (("%s %s" % (buser, c("●ON", GR) if buact else c("●OFF", RD))) if buser else "-"),
         "Iface  : %s" % iface,
         "Host   : %s" % os.uname().nodename,
     ]
@@ -427,6 +458,7 @@ def dashboard():
         ("SERVER", ["%s · %s · up %s" % (os_name(), os.uname().release, uptime_str()),
                     "CPU %d%%  RAM %d%%  DISK %d%%" % (int(cpu), pct(used_m, tot_m), pct(du, dtot))]),
         ("NETWORK", ["%s · %s" % (dom, local_ip()),
+                     "NS %s %s" % (nsdom or "-", "ON" if nsact else "OFF"),
                      "↓%s ↑%s · %s/bln · %s" % (c("%.2fM" % down, GR), c("%.2fM" % up, OR), human(rx_m), iface)]),
         ("SERVICES", services_lines(w - 4)),
         ("ACCOUNTS", ["Total %d · Aktif %d · Expired %d" % (len(users), len(aktif), expired)]),
@@ -444,6 +476,7 @@ def dashboard():
         "%s · %s · up %s" % (os_name(), os.uname().release, uptime_str()),
         "CPU %d%%  RAM %d%%  DISK %d%%" % (int(cpu), pct(used_m, tot_m), pct(du, dtot)),
         "%s · %s" % (dom, local_ip()),
+        "NS %s %s" % (nsdom or "-", "ON" if nsact else "OFF"),
         "↓%s ↑%s · %s/bln" % (c("%.2fM" % down, GR), c("%.2fM" % up, OR), human(rx_m)),
     ] + services_lines(w - 4) + ["Akun %d · Aktif %d · Expired %d" % (len(users), len(aktif), expired)]
     menu = box("MAIN MENU", menu_lines(w - 4, True), w, border=OR, tcol=OR)
@@ -638,12 +671,20 @@ def domain_menu():
     while True:
         sys.stdout.write("\033[2J\033[H")
         w = max(46, min(shutil.get_terminal_size((80, 30)).columns - 1, 100))
-        dom = load_db().get("domain") or "-"
+        db = load_db()
+        dom = db.get("domain") or "-"
+        nsdom, nspub, nsact = slowdns()
         print("\n".join(banner(w)))
-        print("\n".join(box("GANTI DOMAIN", [
-            "Domain saat ini : %s" % c(dom, OR),
+        print("\n".join(box("DOMAIN & SLOWDNS", [
+            "Domain : %s" % c(dom, OR),
+            "NS     : %s  %s" % (c(nsdom or "-", OR),
+                                 c("●AKTIF", GR) if nsact else c("●MATI", RD)),
+            "Pubkey : %s" % c((nspub[:34] + "…") if len(nspub) > 34 else (nspub or "-"), DM),
             "",
-            "%s  Ubah domain" % c("[1]", OR),
+            "%s  Ubah domain (Host/SNI)" % c("[1]", OR),
+            "%s  Ubah NS domain SlowDNS" % c("[2]", OR),
+            "%s  Aktifkan / restart SlowDNS (dnstt)" % c("[3]", OR),
+            "%s  Matikan SlowDNS" % c("[4]", OR),
             "%s  Kembali" % c("[0]", DM),
         ], w)))
         ch = pick()
@@ -654,6 +695,21 @@ def domain_menu():
             if new:
                 rc, out = run("scft set-domain %s" % new, 60)
                 show_out("GANTI DOMAIN", rc, out or "domain diubah ke %s" % new)
+        elif ch == "2":
+            new = ask("  NS domain SlowDNS (mis. ns-syd.domain.com): ")
+            if new:
+                rc, out = run("scft dnstt --ns %s" % new, 60)
+                show_out("NS DOMAIN", rc, out)
+        elif ch == "3":
+            if not nsdom:
+                show_out("SLOWDNS", 1, "NS domain belum diset — pilih [2] dulu")
+                continue
+            rc, out = run("scft dnstt --ns %s" % nsdom, 60)
+            show_out("SLOWDNS", rc, out)
+        elif ch == "4":
+            rc, out = run("scft dnstt --disable", 30)
+            show_out("SLOWDNS", rc, out or "SlowDNS dimatikan")
+        pick("  tekan enter...")
 
 
 def monitor_menu():
@@ -742,20 +798,23 @@ def info_menu():
     while True:
         sys.stdout.write("\033[2J\033[H")
         w = max(46, min(shutil.get_terminal_size((80, 30)).columns - 1, 100))
-        _, ss = run("ss -tulpn 2>/dev/null | awk 'NR>1{print $1,$5}' | sort -u | head -30", 8)
+        _, ss = run("ss -tulpn 2>/dev/null | awk 'NR>1{print $1,$5}' | sort -u", 8)
         listening = set()
         for line in ss.splitlines():
             parts = line.split()
             if len(parts) == 2:
-                listening.add(parts[1].rsplit(":", 1)[-1])
+                listening.add((parts[0].lower(), parts[1].rsplit(":", 1)[-1]))
         rows = []
         for port, proto, desc in PORTS:
-            mark = c("OPEN", GR) if port in listening else c("--", DM)
+            mark = c("OPEN", GR) if (proto, port) in listening else c("--", DM)
             rows.append("%s %s %-6s %s" % (mark, pad(port, 6), proto, desc))
         print("\n".join(banner(w)))
+        nsdom, nspub, nsact = slowdns()
         print("\n".join(box("INFO & CEK PORT", rows + [
             "",
-            "Domain : %s" % (load_db().get("domain") or "-"),
+            "Domain  : %s" % (load_db().get("domain") or "-"),
+            "NS Slow : %s %s" % (nsdom or "-", "(aktif)" if nsact else "(mati)"),
+            "Pubkey  : %s" % (nspub or "-"),
             "%s  Refresh   %s  Kembali" % (c("[M]", MG), c("[0]", DM)),
         ], w)))
         ch = pick()
