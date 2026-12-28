@@ -10,6 +10,7 @@ Perintah:
   /add NAMA [HARI]    buat akun
   /list               daftar akun
   /info NAMA          kartu akun
+  /link [NAMA]        kartu akun + link (alias /info; tanpa NAMA = akun terbaru)
   /renew NAMA [HARI]  perpanjang akun
   /del NAMA           hapus akun
 """
@@ -125,7 +126,11 @@ def trial_name(db):
 def handle(token, cf, msg):
     chat = str(msg.get("chat", {}).get("id", ""))
     text = (msg.get("text") or "").strip()
-    if not chat or not text.startswith("/"):
+    if not chat:
+        return
+    if not text.startswith("/"):
+        if text.lower().split()[0:1] == ["link"]:
+            send(token, chat, "Pakai /link NAMA (contoh: /link trial1234) atau /list untuk daftar akun.")
         return
     cmd = text.split()[0].split("@")[0].lower()
     args = text.split()[1:]
@@ -178,11 +183,14 @@ def handle(token, cf, msg):
                     n, scft.expires_dt(u).strftime("%Y-%m-%d %H:%M"),
                     "aktif" if scft.active(u, db) else "expired", u["password"]))
             send(token, chat, "\n".join(rows))
-        elif cmd == "/info":
-            if not args or args[0] not in db["users"]:
-                send(token, chat, "Akun tidak ditemukan. Format: /info NAMA")
+        elif cmd in ("/info", "/link"):
+            name = args[0] if args else None
+            if name is None and cmd == "/link" and db.get("users"):
+                name = max(db["users"], key=lambda n: db["users"][n].get("created_at") or "")
+            if not name or name not in db["users"]:
+                send(token, chat, "Akun tidak ditemukan. Format: %s NAMA" % cmd)
                 return
-            send(token, chat, scft.card(db, args[0], html=True), html=True)
+            send(token, chat, scft.card(db, name, html=True), html=True)
         elif cmd == "/renew":
             if not args or args[0] not in db["users"]:
                 send(token, chat, "Akun tidak ditemukan. Format: /renew NAMA [HARI]")

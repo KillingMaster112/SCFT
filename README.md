@@ -95,7 +95,8 @@ Tanpa `--admin`, `/start` pertama dari chat mana pun langsung didaftarkan sebaga
 `[09] Bot Telegram` di menu dasbor untuk bind: token @BotFather (input tersembunyi), admin chat id,
 start/restart/stop, log, dan unbind. Status bot (username + ●ON/OFF) tampil di panel `NETWORK`.
 
-Perintah: `/trial [jam]` (akun `trial####`, default 1 jam), `/add NAMA [HARI]`, `/list`,
+Perintah: `/trial [jam]` (akun `trial####`, default 1 jam), `/add NAMA [HARI]`, `/list`, `/link [NAMA]`
+(alias `/info`, tanpa NAMA = akun terbaru),
 `/info NAMA`, `/renew NAMA [HARI]`, `/del NAMA`; tombol inline untuk Trial/Daftar/Bantuan.
 Kartu dikirim dengan parse_mode HTML: setiap nilai yang bisa di-copy (REMARKS, HOST, port, UUID,
 path/service, NS, Pubkey, semua link vless://) dibungkus `<code>` sehingga tampil monospace dan
