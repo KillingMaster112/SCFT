@@ -58,14 +58,36 @@ def api(token, method, http_timeout=45, **params):
         return json.loads(r.read().decode())
 
 
-def send(token, chat_id, text, keyboard=None):
-    params = {"chat_id": chat_id, "text": text[:4000], "disable_web_page_preview": True}
-    if keyboard:
-        params["reply_markup"] = {"inline_keyboard": keyboard}
-    try:
-        api(token, "sendMessage", **params)
-    except Exception as exc:  # noqa: BLE001
-        log("send gagal: %s" % exc)
+def send(token, chat_id, text, keyboard=None, html=False):
+    texts = chunk_html(text) if html else [text[:4000]]
+    for part in texts:
+        params = {"chat_id": chat_id, "text": part, "disable_web_page_preview": True}
+        if html:
+            params["parse_mode"] = "HTML"
+        if keyboard:
+            params["reply_markup"] = {"inline_keyboard": keyboard}
+        try:
+            api(token, "sendMessage", **params)
+        except Exception as exc:  # noqa: BLE001
+            log("send gagal: %s" % exc)
+
+
+def chunk_html(text, limit=4000):
+    """Pecah teks HTML di batas baris agar tag <code> tidak terpotong."""
+    if len(text) <= limit:
+        return [text]
+    parts, buf = [], []
+    size = 0
+    for line in text.split("\n"):
+        add = len(line) + 1
+        if buf and size + add > limit:
+            parts.append("\n".join(buf))
+            buf, size = [], 0
+        buf.append(line)
+        size += add
+    if buf:
+        parts.append("\n".join(buf))
+    return parts
 
 
 def log(msg):
@@ -134,7 +156,7 @@ def handle(token, cf, msg):
             hours = int(args[0]) if args and args[0].isdigit() else 1
             name = trial_name(db)
             scft.create_user(db, name, hours=hours, plan="trial")
-            send(token, chat, scft.card(db, name))
+            send(token, chat, scft.card(db, name, html=True), html=True)
             log("trial dibuat: %s (%dj)" % (name, hours))
         elif cmd == "/add":
             if not args:
@@ -143,7 +165,7 @@ def handle(token, cf, msg):
             name = args[0]
             days = int(args[1]) if len(args) > 1 and args[1].isdigit() else 30
             scft.create_user(db, name, days=days)
-            send(token, chat, scft.card(db, name))
+            send(token, chat, scft.card(db, name, html=True), html=True)
             log("akun dibuat: %s (%dh)" % (name, days))
         elif cmd == "/list":
             users = db.get("users", {})
@@ -160,14 +182,14 @@ def handle(token, cf, msg):
             if not args or args[0] not in db["users"]:
                 send(token, chat, "Akun tidak ditemukan. Format: /info NAMA")
                 return
-            send(token, chat, scft.card(db, args[0]))
+            send(token, chat, scft.card(db, args[0], html=True), html=True)
         elif cmd == "/renew":
             if not args or args[0] not in db["users"]:
                 send(token, chat, "Akun tidak ditemukan. Format: /renew NAMA [HARI]")
                 return
             days = int(args[1]) if len(args) > 1 and args[1].isdigit() else 30
             scft.renew_user(db, args[0], days=days)
-            send(token, chat, scft.card(db, args[0]))
+            send(token, chat, scft.card(db, args[0], html=True), html=True)
         elif cmd == "/del":
             if not args or args[0] not in db["users"]:
                 send(token, chat, "Akun tidak ditemukan. Format: /del NAMA")

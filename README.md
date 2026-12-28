@@ -97,6 +97,10 @@ start/restart/stop, log, dan unbind. Status bot (username + ●ON/OFF) tampil di
 
 Perintah: `/trial [jam]` (akun `trial####`, default 1 jam), `/add NAMA [HARI]`, `/list`,
 `/info NAMA`, `/renew NAMA [HARI]`, `/del NAMA`; tombol inline untuk Trial/Daftar/Bantuan.
+Kartu dikirim dengan parse_mode HTML: setiap nilai yang bisa di-copy (REMARKS, HOST, port, UUID,
+path/service, NS, Pubkey, semua link vless://) dibungkus `<code>` sehingga tampil monospace dan
+tap-to-copy di Telegram; teks tetap dibagi per baris (chunk_html) agar tag tak terpotong.
+
 Bot memakai stdlib Python saja (tanpa dependensi) dan mengirim kartu akun yang sama dengan
 `scft info`.
 

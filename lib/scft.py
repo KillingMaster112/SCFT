@@ -20,6 +20,7 @@ Perintah:
 import argparse
 import datetime as dt
 import json
+from html import escape as _hesc
 import os
 import random
 import string
@@ -367,7 +368,9 @@ def bot_name(db):
     return db.get("bot_name") or "scftbot"
 
 
-def card(db, name):
+def card(db, name, html=False):
+    """Kartu akun. html=True → nilai yang bisa di-copy dibungkus <code>
+    (monospace + tap-to-copy di Telegram); teks biasa tetap plain."""
     u = db["users"][name]
     dom = db.get("domain") or "IP-SERVER"
     end = expires_dt(u)
@@ -380,29 +383,37 @@ def card(db, name):
     uu = u["uuid"]
     tls_ports = ", ".join(str(p) for p in TLS_PORTS)
     ntls_ports = ", ".join(str(p) for p in NTLS_PORTS)
+
+    def mono(v):
+        v = str(v)
+        return "<code>%s</code>" % _hesc(v, quote=False) if html else v
+
+    def row(label, val, m=True):
+        return "%-8s : %s" % (label, mono(val) if m else val)
+
     L = []
     L.append("╭━━〔 %s 〕" % ("TRIAL VLESS ACCOUNT" if trial else "VLESS ACCOUNT"))
     L.append("┣━━〔 MASA AKTIF 〕")
-    L.append("%-8s : %s" % ("Dibuat", fmt_ts(start)))
-    L.append("%-8s : %s" % ("Berakhir", fmt_ts(end)))
-    L.append("%-8s : %s" % ("Sisa", fmt_sisa(end)))
+    L.append(row("Dibuat", fmt_ts(start), False))
+    L.append(row("Berakhir", fmt_ts(end), False))
+    L.append(row("Sisa", fmt_sisa(end), False))
     L.append("┣━━〔 VLESS DETAILS 〕")
-    L.append("%-8s : %s" % ("REMARKS", name))
-    L.append("%-8s : %s" % ("HOST", dom))
-    L.append("%-8s : %s" % ("PORT TLS", tls_ports))
-    L.append("%-8s : %s" % ("PORT NTLS", ntls_ports))
-    L.append("%-8s : 443" % "PORT GRPC")
-    L.append("%-8s : 443" % "PORT ANY")
-    L.append("%-8s : %s" % ("UUID", uu))
-    L.append("%-8s : none" % "ENCRYPTION")
-    L.append("%-8s : tls / none" % "SECURITY")
-    L.append("%-8s : ws, grpc, upgrade, xhttp" % "NETWORK")
-    L.append("%-8s : %s" % ("PATH WS", PATHS["vless"]))
-    L.append("%-8s : %s" % ("SERVICE", GRPC_SERVICE))
-    L.append("%-8s : %s" % ("PATH UPGRADE", PATHS["vless-up"]))
-    L.append("%-8s : %s" % ("PATH XHTTP", PATHS["vless-xhttp"]))
-    L.append("%-8s : Tanpa batas" % "QUOTA")
-    L.append("%-8s : Tanpa batas" % "IP LIMIT")
+    L.append(row("REMARKS", name))
+    L.append(row("HOST", dom))
+    L.append(row("PORT TLS", tls_ports))
+    L.append(row("PORT NTLS", ntls_ports))
+    L.append(row("PORT GRPC", "443"))
+    L.append(row("PORT ANY", "443"))
+    L.append(row("UUID", uu))
+    L.append(row("ENCRYPTION", "none"))
+    L.append(row("SECURITY", "tls / none"))
+    L.append(row("NETWORK", "ws, grpc, upgrade, xhttp"))
+    L.append(row("PATH WS", PATHS["vless"]))
+    L.append(row("SERVICE", GRPC_SERVICE))
+    L.append(row("PATH UPGRADE", PATHS["vless-up"]))
+    L.append(row("PATH XHTTP", PATHS["vless-xhttp"]))
+    L.append(row("QUOTA", "Tanpa batas", False))
+    L.append(row("IP LIMIT", "Tanpa batas", False))
     L.append("┣━━〔 VLESS URL 〕")
     urls = [
         ("TLS", "vless://%s@%s:443?type=ws&path=%%2Fvless&security=tls&sni=%s&host=%s&alpn=http%%2F1.1&encryption=none#%s" % (uu, dom, dom, dom, name)),
@@ -414,24 +425,25 @@ def card(db, name):
         ("XHTTP Non-TLS", "vless://%s@%s:80?type=xhttp&path=%%2Fxhvless&host=%s&mode=auto&security=none&encryption=none#%s" % (uu, dom, dom, name)),
     ]
     if ns:
-        urls.append(("SlowDNS (dnstt)", "vless://%s@%s:80?type=ws&path=%%2Fvless&security=none&host=%s&encryption=none&slowdns=%s&slowdnskey=%s#%s-slowdns" % (uu, dom, dom, ns, pub, name)))
+        urls.append(("OneRing (1FTunnel)", "vless://%s@%s:443?type=ws&path=%%2Fvless&security=tls&sni=onering%%3A%s%%3A%s&host=%s&alpn=http%%2F1.1&allowInsecure=1&encryption=none#%s-onering" % (uu, dom, dom, dom, dom, name)))
+        urls.append(("SlowDNS (1FTunnel)", "vless://%s@%s:80?type=ws&path=%%2Fvless&security=none&host=%s&encryption=none&slowdns=%s&slowdnskey=%s#%s-slowdns" % (uu, dom, dom, ns, pub, name)))
     for label, url in urls:
         L.append(label)
-        L.append(url)
+        L.append(mono(url))
     if ns:
         L.append("┣━━〔 SLOWDNS 〕")
-        L.append("%-8s : %s" % ("NS", ns))
-        L.append("%-8s : %s" % ("Pubkey", pub))
+        L.append(row("NS", ns))
+        L.append(row("Pubkey", pub))
     L.append("┣━━〔 HOST INFORMATION 〕")
-    L.append("%-8s : %s" % ("Domain", dom))
-    L.append("%-8s : %s" % ("SNI", dom))
-    L.append("%-8s : %s" % ("City", geo.get("city") or "-"))
-    L.append("%-8s : %s" % ("ISP", geo.get("isp") or "-"))
+    L.append(row("Domain", dom))
+    L.append(row("SNI", dom))
+    L.append(row("City", geo.get("city") or "-", False))
+    L.append(row("ISP", geo.get("isp") or "-", False))
     L.append("┣━━〔 PORTS 〕")
-    L.append("%-8s : %s" % ("WS TLS", tls_ports))
-    L.append("%-8s : %s" % ("WS NTLS", ntls_ports))
-    L.append("%-8s : 443" % "GRPC TLS")
-    L.append("%-8s : 443" % "ANY PORT")
+    L.append(row("WS TLS", tls_ports))
+    L.append(row("WS NTLS", ntls_ports))
+    L.append(row("GRPC TLS", "443"))
+    L.append(row("ANY PORT", "443"))
     L.append("╰━━━━━━━━━━━━━━━━━━━━━━")
     L.append("© Telegram Bots %s - %d" % (bot_name(db), today().year))
     L.append("Terima kasih telah menggunakan layanan kami.")
