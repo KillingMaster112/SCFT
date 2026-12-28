@@ -290,7 +290,8 @@ if [[ -n "$DNSTT_NS" ]]; then
     if ss -lunH 2>/dev/null | awk '{print $4}' | grep -qE '(:|\.)53$'; then
         if systemctl is-active -q systemd-resolved 2>/dev/null; then
             mkdir -p /etc/systemd/resolved.conf.d
-            printf '[Resolve]\nDNSStubListener=no\n' > /etc/systemd/resolved.conf.d/scft.conf
+            printf '[Resolve]\nDNSStubListener=no\nDNS=1.1.1.1 8.8.8.8\n' > /etc/systemd/resolved.conf.d/scft.conf
+            ln -sf /run/systemd/resolve/resolv.conf /etc/resolv.conf
             systemctl restart systemd-resolved 2>/dev/null || true
             sleep 1
         fi
