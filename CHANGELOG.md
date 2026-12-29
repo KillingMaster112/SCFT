@@ -3,6 +3,9 @@
 - `lib/bot.py`: /start jadi beranda bergaya blockquote (judul `SC NEXUS`, sapa + tanggal WIB, PROFIL, AKUN VPN SAYA dengan bar 10 kotak ▰▱ yang ditebalkan bila sisa < 3 hari, INFO SERVER), tombol inline 2 kolom berwarna (primary/success) sesuai gaya bot vendor, /list jadi kartu per-akun, tambah /server.
 - Login SSH tidak lagi membuka menu otomatis: `/etc/profile.d/scft-menu-hint.sh` hanya mencetak satu baris petunjuk, menu dibuka dengan mengetik `menu`. Installer menghapus sisa auto-menu vendor (`sc-1forcr-auto-menu`) di `.bashrc`/`.bash_profile`.
 - `lib/traffic.py`: catat juga pemakaian harian (`days`, 14 hari) di samping bulanan; menu menampilkan TODAY.
+- SlowDNS: kunci aplikasi (`SLOWDNS_APP_LOCK=on` dari drop-in parity) dimatikan. `scft dnstt` menulis
+  `scft-dnstt.service.d/zz-applock-off.conf` (`SLOWDNS_APP_LOCK=off`) sehingga semua klien dnstt diterima,
+  bukan hanya 1FTunnel.
 - `lib/menu.py` verifikasi ulang: 2 vCPU · RAM total, uptime, load average, `scft` CLI dipakai untuk aksi (tanpa panggilan lisensi apa pun).
 
 ## 1FTunnel 0.7.26 (152) — SlowDNS VLESS

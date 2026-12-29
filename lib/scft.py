@@ -673,6 +673,12 @@ WantedBy=multi-user.target
         f.write(route)
     with open("/etc/systemd/system/scft-dnstt.service", "w") as f:
         f.write(unit)
+    # Kunci aplikasi (SLOWDNS_APP_LOCK) wajib MATI: server harus menerima semua
+    # klien dnstt (1FTunnel lama/baru dan klien dnstt lain). Drop-in ini
+    # diterapkan terakhir (zz-) sehingga menang atas drop-in lain yang membawanya on.
+    os.makedirs("/etc/systemd/system/scft-dnstt.service.d", exist_ok=True)
+    with open("/etc/systemd/system/scft-dnstt.service.d/zz-applock-off.conf", "w") as f:
+        f.write("[Service]\nEnvironment=SLOWDNS_APP_LOCK=off\n")
     udp53_bypass()
     run("systemctl daemon-reload; systemctl enable -q scft-dnstt-route scft-dnstt; "
         "systemctl restart scft-dnstt-route; systemctl restart scft-dnstt")

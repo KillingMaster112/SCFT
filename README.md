@@ -131,7 +131,10 @@ scft dnstt --disable                  # matikan
 ```
 
 Perintah ini idempoten: kunci `dnstt.key`/`dnstt.pub` dipakai ulang, `scft-dnstt.service`
-ditulis ulang, lalu status diverifikasi. Setelah aktif, kartu akun menampilkan seksi `SLOWDNS`
+ditulis ulang, lalu status diverifikasi. Tidak ada kunci aplikasi: `scft dnstt` selalu menulis
+drop-in `scft-dnstt.service.d/zz-applock-off.conf` (`SLOWDNS_APP_LOCK=off`), jadi server
+menerima semua klien dnstt — 1FTunnel lama/baru maupun klien dnstt lain — dan drop-in lain
+yang mencoba menyalakan `SLOWDNS_APP_LOCK=on` tetap kalah. Setelah aktif, kartu akun menampilkan seksi `SLOWDNS`
 (NS, Pubkey, dan Tipe DNS) dan link `SlowDNS (1FTunnel)`. Dasbor SC NEXUS menampilkan NS domain di panel
 `NETWORK`, `INFO & CEK PORT` (baris 53/udp), dan menu `[04] Domain & SlowDNS`.
 
