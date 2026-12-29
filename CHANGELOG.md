@@ -1,3 +1,21 @@
+## SlowDNS: unit parity vendor (tier RAM/vCPU) — final
+
+- `scft dnstt` kini menulis drop-in `scft-dnstt.service.d/10-parity.conf` berisi ExecStart +
+  Environment + sandbox yang sama dengan unit vendor SC 1FORCR untuk VPS ini:
+  `-mtu 1232 -record-queue <tier>`, `GOMEMLIMIT`, `SLOWDNS_KCP_WINDOW`, `SLOWDNS_KCP_INTERVAL=10`,
+  `SLOWDNS_KCP_ACK_NODELAY=0`, `GOMAXPROCS=<semua core>`, `GOGC`, `SLOWDNS_XQ=1`,
+  `SLOWDNS_UDP_BATCH=16`, `SLOWDNS_APP_LOCK=off`, `SLOWDNS_SESSION_SOCKET`, `MemoryMax`,
+  `TasksMax=64`, `LimitNOFILE=8192`, `NoNewPrivileges`, `ProtectSystem=strict`, `ProtectHome`,
+  `PrivateTmp/Devices`, `ProtectKernel*`, `RestrictAddressFamilies`, `RestartSec=3`,
+  `After/Wants=network-online.target`.
+- Tier (`dnstt_tuning()`): RAM >= 3,6 GB & >= 4 vCPU → 768M / KCP 4096 / antrean 2048 / GOGC 200;
+  RAM >= 1,8 GB & >= 2 vCPU → 512M / KCP 3072 / antrean 1024 / GOGC 150; selain itu
+  192M / KCP 2048 / antrean 512 / GOGC 100. GOMEMLIMIT = 75% MemoryMax.
+- Yang sengaja beda dari vendor: `SLOWDNS_APP_LOCK=off` (klien dnstt apa pun diterima) dan
+  tidak ada `-routes-file` (SCFT pakai router sendiri di 11433). `zz-applock-off.conf` tetap ditulis.
+- Catatan kecepatan: router Python dan dropbear bukan botol (4,7–4,8 MB/s lokal); jalur DNS
+  yang menentukan. Dari VPS, resolver 8.8.8.8 / 9.9.9.9 ~385–390 KB/s, 1.1.1.1 ~89–148 KB/s.
+
 ## 1.3 — dasbor & bot gaya 1FORCR NEXUS
 - `lib/menu.py`: banner gradasi (▄/▀, teks di atas latar), bingkai sudut bulat dengan judul `[ X ]`, bar pemakaian per-klasifikasi (CPU/RAM/DISK/TODAY/MONTH/SPEED), panel SERVICES ringkas berstatus ●ON/●OFF, panel NETWORK (IP, ISP, CITY, DOMAIN, NS, BOT) dan AKUN VPN; MAIN MENU 3 kolom + `[M]`/`[X]`. Lebar mengikuti terminal (46–100 kolom) dan menyusutkan panel status saat tinggi layar terbatas.
 - `lib/bot.py`: /start jadi beranda bergaya blockquote (judul `SC NEXUS`, sapa + tanggal WIB, PROFIL, AKUN VPN SAYA dengan bar 10 kotak ▰▱ yang ditebalkan bila sisa < 3 hari, INFO SERVER), tombol inline 2 kolom berwarna (primary/success) sesuai gaya bot vendor, /list jadi kartu per-akun, tambah /server.

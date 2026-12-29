@@ -611,6 +611,34 @@ def udp53_bypass():
     run("systemctl daemon-reload")
 
 
+def dnstt_tuning():
+    """Tuning dnstt mengikuti tier unit vendor (RAM total + jumlah vCPU).
+
+    Tier besar (RAM >= 3,6 GB & >= 4 vCPU): 768M / KCP 4096 / antrean 2048 / GOGC 200
+    Tier sedang (RAM >= 1,8 GB & >= 2 vCPU): 512M / KCP 3072 / antrean 1024 / GOGC 150
+    Tier kecil: 192M / KCP 2048 / antrean 512 / GOGC 100
+    GOMEMLIMIT = 75% MemoryMax; GOMAXPROCS = semua core (tidak di-cap).
+    """
+    ram_kb = 0
+    try:
+        with open("/proc/meminfo") as f:
+            for line in f:
+                if line.startswith("MemTotal:"):
+                    ram_kb = int(line.split()[1])
+                    break
+    except (OSError, ValueError):
+        pass
+    cores = os.cpu_count() or 1
+    if ram_kb >= 3600000 and cores >= 4:
+        mem_max, kcp, queue, gogc = 768, 4096, 2048, 200
+    elif ram_kb >= 1800000 and cores >= 2:
+        mem_max, kcp, queue, gogc = 512, 3072, 1024, 150
+    else:
+        mem_max, kcp, queue, gogc = 192, 2048, 512, 100
+    return {"mem_max": mem_max, "gomemlimit": mem_max * 3 // 4, "kcp": kcp,
+            "queue": queue, "gogc": gogc, "cores": cores}
+
+
 def cmd_dnstt(args):
     if args.disable:
         run("systemctl disable --now scft-dnstt scft-dnstt-route >/dev/null 2>&1")
@@ -673,10 +701,51 @@ WantedBy=multi-user.target
         f.write(route)
     with open("/etc/systemd/system/scft-dnstt.service", "w") as f:
         f.write(unit)
+    # Drop-in parity: samakan ExecStart + Environment + sandbox dengan unit vendor
+    # SC 1FORCR untuk VPS ini (nilai tier dihitung dari RAM/vCPU, lihat dnstt_tuning).
+    tn = dnstt_tuning()
+    parity = """[Unit]
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+ExecStart=
+ExecStart=%s/dnstt-server -udp :53 -privkey-file %s -mtu 1232 -record-queue %d %s 127.0.0.1:11433
+Environment=GOMEMLIMIT=%dMiB
+Environment=SLOWDNS_KCP_WINDOW=%d
+Environment=SLOWDNS_KCP_INTERVAL=10
+Environment=SLOWDNS_KCP_ACK_NODELAY=0
+Environment=GOMAXPROCS=%d
+Environment=GOGC=%d
+Environment=SLOWDNS_XQ=1
+Environment=SLOWDNS_UDP_BATCH=16
+Environment=SLOWDNS_APP_LOCK=off
+Environment=SLOWDNS_SESSION_SOCKET=/run/scft-dnstt/sessions.sock
+RuntimeDirectory=scft-dnstt
+RuntimeDirectoryMode=0700
+MemoryMax=%dM
+TasksMax=64
+LimitNOFILE=8192
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+LogRateLimitIntervalSec=60
+LogRateLimitBurst=120
+RestartSec=3
+""" % (BIN, key, tn["queue"], ns, tn["gomemlimit"], tn["kcp"], tn["cores"], tn["gogc"],
+       tn["mem_max"])
     # Kunci aplikasi (SLOWDNS_APP_LOCK) wajib MATI: server harus menerima semua
     # klien dnstt (1FTunnel lama/baru dan klien dnstt lain). Drop-in ini
     # diterapkan terakhir (zz-) sehingga menang atas drop-in lain yang membawanya on.
     os.makedirs("/etc/systemd/system/scft-dnstt.service.d", exist_ok=True)
+    with open("/etc/systemd/system/scft-dnstt.service.d/10-parity.conf", "w") as f:
+        f.write(parity)
     with open("/etc/systemd/system/scft-dnstt.service.d/zz-applock-off.conf", "w") as f:
         f.write("[Service]\nEnvironment=SLOWDNS_APP_LOCK=off\n")
     udp53_bypass()
