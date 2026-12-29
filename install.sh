@@ -161,8 +161,13 @@ install -m 644 /usr/local/lib/scft/traffic.py
 fetch "$REPO_RAW/systemd/scft-traffic.service" /etc/systemd/system/scft-traffic.service
 fetch "$REPO_RAW/systemd/scft-traffic.timer" /etc/systemd/system/scft-traffic.timer
 install -d -m 755 /etc/profile.d
-fetch "$REPO_RAW/etc/profile.d/scft-auto-menu.sh" /etc/profile.d/scft-auto-menu.sh
-chmod 644 /etc/profile.d/scft-auto-menu.sh
+rm -f /etc/profile.d/scft-auto-menu.sh
+fetch "$REPO_RAW/etc/profile.d/scft-menu-hint.sh" /etc/profile.d/scft-menu-hint.sh
+chmod 644 /etc/profile.d/scft-menu-hint.sh
+# hapus sisa auto-menu vendor (blok sc-1forcr-auto-menu) dari rc root bila ada
+for rc in /root/.bashrc /root/.bash_profile; do
+    [[ -f "$rc" ]] && sed -i '/# >>> sc-1forcr-auto-menu/,/# <<< sc-1forcr-auto-menu/d' "$rc"
+done
 
 # sertifikat self-signed (fallback TLS & cert zivpn)
 CN="${DOMAIN:-scft.local}"
@@ -431,8 +436,7 @@ cat <<EOF
   SlowDNS  : ${DNSTT_NS:-nonaktif (pakai --ns-domain)}
   Bot Tele : $BOTSTATE
 
-  Menu: ketik `menu` (atau otomatis muncul saat login SSH root)
-  Matikan menu otomatis sementara: export SCFT_MENU_OFF=1
+  Menu: ketik `menu` untuk membuka dasbor SC NEXUS (login SSH tidak membukanya otomatis)
 
   Kelola akun:
     scft add budi 30     → buat akun 30 hari

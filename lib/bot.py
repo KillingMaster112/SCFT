@@ -104,21 +104,27 @@ def log(msg):
     sys.stdout.flush()
 
 
+def btn(text, data, style=None):
+    b = {"text": text, "callback_data": data}
+    if style:
+        b["style"] = style
+    return b
+
+
 MENU = [
-    [{"text": "👤 Menu Akun", "callback_data": "acct"},
-     {"text": "🎁 Trial 1 Jam", "callback_data": "trial"}],
-    [{"text": "📋 Daftar Akun", "callback_data": "list"},
-     {"text": "🌐 Info Server", "callback_data": "server"}],
-    [{"text": "❓ Bantuan", "callback_data": "help"}],
+    [btn("👤 Menu Akun", "acct", "primary"), btn("📋 Daftar Akun", "list", "primary")],
+    [btn("🎁 Trial 1 Jam", "trial", "success"), btn("➕ Buat Akun", "add", "success")],
+    [btn("🌐 Info Server", "server", "primary"), btn("❓ Bantuan", "help", "primary")],
 ]
 
 
-def bar5(pct):
+def bar10(pct):
+    """Bar 10 kotak; nilai di atas nol selalu dapat minimal satu kotak terisi."""
     pct = max(0, min(100, int(pct)))
-    fill = (pct * 5 + 50) // 100
+    fill = int(pct * 10 / 100 + 0.5)
     if pct > 0 and fill == 0:
         fill = 1
-    return "▰" * fill + "▱" * (5 - fill)
+    return "▰" * fill + "▱" * (10 - fill)
 
 
 def greet():
@@ -140,11 +146,24 @@ def stamp():
                                       t.tm_year, time.strftime("%H:%M"))
 
 
-def sisa_pct(u):
-    """Persen sisa masa aktif relatif terhadap 30 hari (untuk bar 5 sel)."""
+def sisa_bar(u):
+    """(bar 10 kotak, teks sisa HTML) — sisa < 3 hari ditebalkan seperti bot asli."""
     end = scft.expires_dt(u)
-    secs = (end - scft.now()).total_seconds()
-    return max(0, min(100, int(secs / (30 * 86400) * 100)))
+    left = (end - scft.now()).total_seconds()
+    pct = max(0, min(100, int(left / (30 * 86400) * 100)))
+    days = int(left // 86400)
+    if days >= 1:
+        txt = "%d hari lagi" % days
+    else:
+        txt = "%d jam lagi" % max(1, int(-(-left // 3600)))
+    if days < 3:
+        txt = "<b>%s</b>" % txt
+    return bar10(pct), txt
+
+
+def server_label(db):
+    geo = scft.ensure_geo(db)
+    return geo.get("city") or "-"
 
 
 def server_text(db):
@@ -172,27 +191,29 @@ def home_text(db, chat):
     users = db.get("users") or {}
     aktif = [(n, u) for n, u in users.items() if scft.active(u, db)]
     ns, _ = scft.slowdns(db)
+    srv = server_label(db)
     parts = []
     parts.append("<b>◆ PROFIL</b>")
     parts.append("Status › <b>ADMIN</b>")
     parts.append("ID › <code>%s</code>" % esc(chat))
     parts.append("Bot › ●AKTIF")
     parts.append("")
-    parts.append("<b>◆ AKUN VPN · %d aktif</b>" % len(aktif))
+    parts.append("<b>◆ AKUN VPN SAYA%s</b>" % (" · %d aktif" % len(aktif) if aktif else ""))
     if not aktif:
         parts.append("Belum ada akun aktif.")
     for n, u in aktif[:3]:
-        parts.append("▸ %s" % esc(n))
-        parts.append("  %s %s" % (bar5(sisa_pct(u)), esc(scft.fmt_sisa(scft.expires_dt(u)))))
+        bar, left = sisa_bar(u)
+        parts.append("▸ VLESS %s · %s" % (esc(n), esc(srv)))
+        parts.append("   %s %s" % (bar, left))
     if len(aktif) > 3:
-        parts.append("+%d akun lain — ketuk Daftar Akun" % (len(aktif) - 3))
+        parts.append("+%d akun lain, lihat di Daftar Akun" % (len(aktif) - 3))
     parts.append("")
-    parts.append("<b>◆ SERVER</b>")
+    parts.append("<b>◆ INFO SERVER</b>")
     parts.append("Domain › <code>%s</code>" % esc(db.get("domain") or "-"))
-    parts.append("NS › <code>%s</code>" % esc(ns or "-"))
+    parts.append("NS › <code>%s</code>" % esc(ns or "nonaktif"))
     parts.append("Bot › @%s" % esc(scft.bot_name(db)))
     body = "\n".join(parts)
-    return ("<b>S C  N E X U S  ·  S C F T</b>\n<i>%s, Admin</i>\n\n"
+    return ("<b>SC NEXUS</b>\n<i>%s, Admin</i>\n\n"
             "<blockquote>%s</blockquote>\n\n<i>%s</i>" % (greet(), body, stamp()))
 
 
@@ -213,11 +234,15 @@ def list_text(db):
             break
         end = scft.expires_dt(u)
         live = scft.active(u, db)
-        out.append("<blockquote><b>%d. %s</b> · VLESS\n"
-                   "Sisa › %s %s\n"
+        if live:
+            bar, left = sisa_bar(u)
+        else:
+            bar, left = bar10(0), "<b>kedaluwarsa</b>"
+        out.append("<blockquote><b>%d. %s</b> · VLESS · %s\n"
+                   "   %s %s\n"
                    "Exp › <code>%s</code></blockquote>" % (
-                       i, esc(n), bar5(sisa_pct(u) if live else 0),
-                       esc(scft.fmt_sisa(end)), esc(end.strftime("%Y-%m-%d %H:%M"))))
+                       i, esc(n), esc(server_label(db)), bar, left,
+                       esc(end.strftime("%Y-%m-%d %H:%M"))))
     return "\n".join(out)
 
 
@@ -345,6 +370,9 @@ def handle_cb(token, cf, cb):
         handle(token, cf, {"chat": {"id": chat}, "text": "/trial"})
     elif data == "list":
         handle(token, cf, {"chat": {"id": chat}, "text": "/list"})
+    elif data == "add":
+        send(token, chat, "<b>BUAT AKUN</b>\n\n"
+             "Ketik: <code>/add NAMA [HARI]</code>\nContoh: <code>/add budi 30</code>", html=True)
     elif data == "acct":
         send(token, chat, home_text(db, chat), MENU, html=True)
     elif data == "server":

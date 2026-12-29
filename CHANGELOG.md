@@ -1,6 +1,7 @@
 ## 1.3 — dasbor & bot gaya 1FORCR NEXUS
 - `lib/menu.py`: banner gradasi (▄/▀, teks di atas latar), bingkai sudut bulat dengan judul `[ X ]`, bar pemakaian per-klasifikasi (CPU/RAM/DISK/TODAY/MONTH/SPEED), panel SERVICES ringkas berstatus ●ON/●OFF, panel NETWORK (IP, ISP, CITY, DOMAIN, NS, BOT) dan AKUN VPN; MAIN MENU 3 kolom + `[M]`/`[X]`. Lebar mengikuti terminal (46–100 kolom) dan menyusutkan panel status saat tinggi layar terbatas.
-- `lib/bot.py`: /start jadi beranda bergaya blockquote (PROFIL, AKUN VPN dengan bar ▰▰▰▱▱, SERVER), tombol inline 2 kolom (Menu Akun, Trial, Daftar, Info Server, Bantuan), /list jadi kartu per-akun, tambah /server.
+- `lib/bot.py`: /start jadi beranda bergaya blockquote (judul `SC NEXUS`, sapa + tanggal WIB, PROFIL, AKUN VPN SAYA dengan bar 10 kotak ▰▱ yang ditebalkan bila sisa < 3 hari, INFO SERVER), tombol inline 2 kolom berwarna (primary/success) sesuai gaya bot vendor, /list jadi kartu per-akun, tambah /server.
+- Login SSH tidak lagi membuka menu otomatis: `/etc/profile.d/scft-menu-hint.sh` hanya mencetak satu baris petunjuk, menu dibuka dengan mengetik `menu`. Installer menghapus sisa auto-menu vendor (`sc-1forcr-auto-menu`) di `.bashrc`/`.bash_profile`.
 - `lib/traffic.py`: catat juga pemakaian harian (`days`, 14 hari) di samping bulanan; menu menampilkan TODAY.
 - `lib/menu.py` verifikasi ulang: 2 vCPU · RAM total, uptime, load average, `scft` CLI dipakai untuk aksi (tanpa panggilan lisensi apa pun).
 

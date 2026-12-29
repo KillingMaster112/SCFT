@@ -802,7 +802,7 @@ def backup_menu():
                 "/etc/systemd/system/scft-dnstt.service.d",
                 "/etc/systemd/system/scft-traffic.service", "/etc/systemd/system/scft-traffic.timer",
                 "/usr/local/bin/scft", "/usr/local/sbin/menu", "/usr/local/lib/scft",
-                "/etc/profile.d/scft-auto-menu.sh",
+                "/etc/profile.d/scft-menu-hint.sh",
             ] if os.path.exists(p))
             rc, out = run("tar czf %s --exclude=/usr/local/lib/scft/bin %s" % (dest, targets), 120)
             show_out("BACKUP", rc, out or "tersimpan: %s (%s)" % (dest, human(os.path.getsize(dest))))

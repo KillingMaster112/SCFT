@@ -23,7 +23,7 @@ Tanpa argumen: `bash install.sh` → pakai self-signed, SlowDNS nonaktif.
 | `lib/traffic.py` | sampler trafik bulanan lokal ke `/var/lib/scft/traffic.json` (systemd timer) |
 | `lib/bot.py` | bot Telegram SCFT (`scft-bot.service`, stdlib saja, long polling): `/trial /add /list /info /renew /del` |
 | `systemd/scft-traffic.*` | unit sampler trafik (tiap 60 detik, tanpa jaringan) |
-| `etc/profile.d/scft-auto-menu.sh` | buka menu otomatis saat login SSH root (lewati dengan `SCFT_MENU_OFF=1`) |
+| `etc/profile.d/scft-menu-hint.sh` | saat login SSH root hanya mencetak petunjuk; menu dibuka manual dengan mengetik `menu` |
 | release `bin-v1` | `scft-bin-v1.tar.gz` (biner + lib) dan `scft-deps-noble-amd64.tar.gz` (paket APT offline) |
 | `docs/PROVENANCE.md`, `docs/DEPENDENCIES.md` | asal-usul biner & peta dependensi |
 | `THIRD_PARTY.md` | lisensi pihak ketiga (tidak ada lisensi SCFT yang perlu diaktivasi) |
@@ -108,7 +108,7 @@ Bot memakai stdlib Python saja (tanpa dependensi) dan mengirim kartu akun yang s
 ## Menu SC NEXUS
 
 ```
-menu            # dasbor + menu interaktif (otomatis saat login SSH root)
+menu            # dasbor + menu interaktif (diketik manual; login SSH tidak membukanya)
 ```
 
 Dasbor meniru tampilan SC 1FORCR NEXUS, seluruh angkanya lokal:
