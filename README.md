@@ -132,7 +132,7 @@ scft dnstt --disable                  # matikan
 
 Perintah ini idempoten: kunci `dnstt.key`/`dnstt.pub` dipakai ulang, `scft-dnstt.service`
 ditulis ulang, lalu status diverifikasi. Setelah aktif, kartu akun menampilkan seksi `SLOWDNS`
-(NS + Pubkey) dan link `SlowDNS (dnstt)`. Dasbor SC NEXUS menampilkan NS domain di panel
+(NS, Pubkey, dan Tipe DNS) dan link `SlowDNS (1FTunnel)`. Dasbor SC NEXUS menampilkan NS domain di panel
 `NETWORK`, `INFO & CEK PORT` (baris 53/udp), dan menu `[04] Domain & SlowDNS`.
 
 Syarat agar SlowDNS bisa dipakai dari luar (bukan diatur SCFT):
@@ -143,6 +143,17 @@ Syarat agar SlowDNS bisa dipakai dari luar (bukan diatur SCFT):
 2. **Port UDP 53 terbuka** ke IP publik VPS di firewall/security group.
 3. Pubkey dan NS domain dari kartu akun dimasukkan ke aplikasi klien SlowDNS (bot/Satella-style
    client mendukung parameter `slowdns=` dan `slowdnskey=`).
+
+### 1FTunnel 0.7.26 (152) — VLESS lewat SlowDNS
+
+1. Impor link **SlowDNS (1FTunnel)**, bukan link OneRing. Untuk profil yang sudah diimpor, langsung buka **Edit**.
+2. Di **Transport SlowDNS → Tipe DNS**, pilih **1FT5** (TXT). Biarkan **DNS resolver** di `auto`. Simpan dan sambungkan.
+3. Pertahankan WebSocket tanpa TLS, port 80, path `/vless` dan Host dari link. Pastikan log menunjukkan transport SlowDNS tersambung, lalu uji akses internet melalui Xray.
+
+Impor link VLESS versi ini mengisi NS dan kunci publik, tetapi mengatur tipe DNS ke **Otomatis**.
+Dengan resolver otomatis, klien dapat mencoba `1F` (SVCB) lebih dulu. Server dnstt SCFT yang diuji
+menjawab SVCB dengan `NXDOMAIN` dan menerima TXT. Pilih ulang `1FT5` jika mengimpor ulang link.
+Status transport saja belum membuktikan autentikasi VLESS berhasil.
 
 ## Berkas penting
 

@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """SC NEXUS - menu terminal SCFT.
 
-Tampilan dasbor ala SC 1FORCR NEXUS. Semua data diambil lokal
-(/proc, df, systemctl, /etc/scft/accounts.json). Tanpa lisensi,
-tanpa timer kedaluwarsa, tanpa panggilan ke server luar.
+Tampilan dasbor ala SC 1FORCR NEXUS: banner gradasi, bingkai sudut bulat,
+bar pemakaian, layanan berstatus, menu 3 kolom dan tombol cepat M/X.
+Semua data diambil lokal (/proc, df, systemctl, /etc/scft/accounts.json).
+Tanpa lisensi, tanpa timer kedaluwarsa, tanpa panggilan ke server luar.
 """
 import getpass
 import glob
@@ -16,7 +17,7 @@ import subprocess
 import sys
 import time
 
-VERSION = "1.2"
+VERSION = "1.3"
 SCFT_DB = "/etc/scft/accounts.json"
 TRAFFIC_DB = "/var/lib/scft/traffic.json"
 BACKUP_DIR = "/root/backup"
@@ -43,15 +44,28 @@ PORTS = [
     ("53", "udp", "SlowDNS dnstt"),
 ]
 
-RESET = "\033[0m"
-BOLD = "\033[1m"
-CY = "\033[38;5;51m"
-WH = "\033[38;5;231m"
-GR = "\033[38;5;46m"
-OR = "\033[38;5;214m"
-RD = "\033[38;5;203m"
-DM = "\033[38;5;245m"
-MG = "\033[38;5;213m"
+NO_COLOR = bool(os.environ.get("NO_COLOR"))
+
+
+def _fg(rgb):
+    if NO_COLOR:
+        return ""
+    return "\x1b[38;2;%d;%d;%dm" % rgb
+
+
+RESET = "" if NO_COLOR else "\033[0m"
+BOLD = "" if NO_COLOR else "\033[1m"
+CY = _fg((0, 229, 255))        # aksen
+WH = _fg((236, 242, 255))      # nilai
+GR = _fg((0, 230, 118))        # ok
+OR = _fg((255, 196, 0))        # kuning
+RD = _fg((255, 82, 82))        # gagal
+DM = _fg((88, 100, 128))       # redup
+MG = _fg((190, 110, 255))      # ungu
+LB = _fg((128, 146, 178))      # label
+INK = _fg((12, 14, 32))        # teks di atas gradasi
+GRAD_STOPS = [(0, 229, 255), (41, 121, 255), (150, 70, 255), (255, 64, 170)]
+_GRAD_CACHE = {}
 
 ANSI_RE = re.compile(r"\x1b\[[0-9;]*m")
 
@@ -102,19 +116,95 @@ def run(cmd, timeout=25):
         return 1, str(exc)
 
 
-def box(title, lines, w, border=CY, tcol=OR, content=WH):
-    inner = w - 2
-    label = " %s " % title
-    if len(label) > inner - 5:
-        label = label[:inner - 5]
-    fill = max(0, inner - 3 - len(label))
-    top = "%s┌─[%s%s%s%s]%s%s┐%s" % (
-        border, RESET, tcol, label, border, RESET,
-        border + "─" * fill, RESET)
-    out = [top]
+def grad(i, w, bg=False):
+    """Kode warna gradasi untuk kolom ke-i dari lebar w."""
+    if NO_COLOR:
+        return ""
+    key = (i, w, bg)
+    hit = _GRAD_CACHE.get(key)
+    if hit is not None:
+        return hit
+    pos = i * 1000 // max(1, w - 1)
+    nseg = len(GRAD_STOPS) - 1
+    seg = min(nseg - 1, pos * nseg // 1000)
+    f = (pos * nseg - seg * 1000) / 1000.0
+    r0, g0, b0 = GRAD_STOPS[seg]
+    r1, g1, b1 = GRAD_STOPS[seg + 1]
+    r = int(r0 + (r1 - r0) * f)
+    g = int(g0 + (g1 - g0) * f)
+    b = int(b0 + (b1 - b0) * f)
+    out = "\x1b[%d;2;%d;%d;%dm" % (48 if bg else 38, r, g, b)
+    _GRAD_CACHE[key] = out
+    return out
+
+
+# ------------------------------------------------------------------ bingkai
+
+def rule(kind, w, title="", align="left"):
+    left, right = {"top": ("╭", "╮"), "sep": ("├", "┤"), "bot": ("╰", "╯")}[kind]
+    inner = max(2, w - 2)
+    chars = ["─"] * inner
+    mark = [False] * inner
+    if title:
+        seg = "[ %s ]" % title
+        if len(seg) <= inner - 3:
+            start = 2 if align == "left" else max(0, (inner - len(seg)) // 2)
+            for k, ch in enumerate(seg):
+                chars[start + k] = ch
+                mark[start + k] = True
+    line = " " + grad(0, w) + left
+    for i, ch in enumerate(chars):
+        if mark[i]:
+            line += grad(i + 1, w) + BOLD + ch + RESET
+        else:
+            line += grad(i + 1, w) + ch
+    line += grad(w - 1, w) + right + RESET
+    return line
+
+
+def brow(content, w):
+    inner = max(2, w - 4)
+    return (" " + grad(0, w) + "│" + RESET + " " + pad(content, inner) + " " +
+            grad(w - 1, w) + "│" + RESET)
+
+
+def box(title, lines, w, border=None, tcol=None, content=None, center=False):
+    out = [rule("top", w, title, "center" if center else "left")]
     for ln in lines:
-        out.append("%s│%s %s %s│%s" % (border, RESET, pad(ln, inner - 2), border, RESET))
-    out.append("%s└%s┘%s" % (border, "─" * inner, RESET))
+        out.append(brow(ln, w))
+    out.append(rule("bot", w))
+    return out
+
+
+def sep(title, w):
+    return rule("sep", w, title)
+
+
+def kv(label, value, color=None):
+    """Baris 'LABEL › nilai' seperti dasbor vendor."""
+    if color is None and not ANSI_RE.search(value):
+        value = WH + value + RESET
+    elif color:
+        value = color + value + RESET
+    return "%s%s%s %s›%s %s" % (LB, pad(label.upper(), 8), RESET, CY, RESET, value)
+
+
+def bar(pct, length):
+    if not isinstance(pct, (int, float)):
+        pct = 0
+    pct = max(0, min(100, int(pct)))
+    fill = (pct * length + 50) // 100
+    if pct > 0 and fill == 0:
+        fill = 1
+    out = ""
+    for i in range(fill):
+        pos = i * 1000 // max(1, length - 1)
+        if pos < 500:
+            r, g = pos * 255 // 500, 230
+        else:
+            r, g = 255, 230 - (pos - 500) * 170 // 500
+        out += "%s█" % _fg((r, g, 90))
+    out += DM + "░" * (length - fill) + RESET
     return out
 
 
@@ -141,7 +231,7 @@ def os_name():
                     pretty = line.split("=", 1)[1].strip().strip('"')
     except OSError:
         pass
-    return pretty
+    return pretty.replace(" GNU/Linux", "").replace(" LTS", "")
 
 
 def cpu_pct():
@@ -235,27 +325,62 @@ def net_dev():
     return best
 
 
-def traffic_now():
-    """(bulan_rx, bulan_tx, rx_total, tx_total) dalam byte."""
-    _, rx, tx = net_dev()
-    months = {}
-    last = None
+def net_totals():
+    """(rx, tx) total semua antarmuka non-loopback, sama seperti traffic.py."""
+    try:
+        with open("/proc/net/dev") as f:
+            rows = f.read().splitlines()[2:]
+    except OSError:
+        return 0, 0
+    rx = tx = 0
+    for row in rows:
+        if ":" not in row:
+            continue
+        name, data = row.split(":", 1)
+        name = name.strip()
+        if name == "lo" or name.startswith(("veth", "docker", "br-", "tun", "tap")):
+            continue
+        p = data.split()
+        rx += int(p[0])
+        tx += int(p[8])
+    return rx, tx
+
+
+def _traffic_db():
     try:
         with open(TRAFFIC_DB) as f:
-            data = json.load(f)
-        months = data.get("months", {})
-        last = data.get("last")
+            return json.load(f)
     except (OSError, ValueError):
-        pass
-    key = time.strftime("%Y-%m")
-    cur = months.get(key, {"rx": 0, "tx": 0})
+        return {}
+
+
+def traffic_now():
+    """(bulan_rx, bulan_tx, rx_total, tx_total) dalam byte."""
+    rx, tx = net_totals()
+    data = _traffic_db()
+    months = data.get("months") or {}
+    last = data.get("last") or {}
+    cur = months.get(time.strftime("%Y-%m"), {"rx": 0, "tx": 0})
     rx_m, tx_m = cur.get("rx", 0), cur.get("tx", 0)
     if last:
+        rx_m += max(0, rx - last.get("rx", rx))
+        tx_m += max(0, tx - last.get("tx", tx))
+    return rx_m, tx_m, rx, tx
+
+
+def traffic_today():
+    """(rx, tx) hari ini dalam byte."""
+    rx, tx = net_totals()
+    data = _traffic_db()
+    days = data.get("days") or {}
+    last = data.get("last") or {}
+    day = time.strftime("%Y-%m-%d")
+    cur = days.get(day, {"rx": 0, "tx": 0})
+    drx = dtx = 0
+    if last and time.strftime("%Y-%m-%d", time.localtime(last.get("ts", 0))) == day:
         drx = max(0, rx - last.get("rx", rx))
         dtx = max(0, tx - last.get("tx", tx))
-        rx_m += drx
-        tx_m += dtx
-    return rx_m, tx_m, rx, tx
+    return cur.get("rx", 0) + drx, cur.get("tx", 0) + dtx
 
 
 def speed_mbps():
@@ -342,169 +467,178 @@ def accounts():
 
 # ---------------------------------------------------------------- tampilan
 
-def banner(w):
-    t1 = "%sS C   N E X U S%s  ·  S C F T" % (BOLD + OR, RESET)
-    t2 = "%sID3 RIZZ · V%s · FREE & LOCAL%s" % (DM, VERSION, RESET)
-    return [
-        "%s╔%s╗%s" % (CY, "═" * (w - 2), RESET),
-        "%s║%s║%s" % (CY, pad(t1, w - 2, "c"), RESET),
-        "%s║%s║%s" % (CY, pad(t2, w - 2, "c"), RESET),
-        "%s╚%s╝%s" % (CY, "═" * (w - 2), RESET),
-    ]
+def banner(text, w):
+    """Banner gradasi: baris ▄, teks di atas latar gradasi, baris ▀."""
+    label = " %s " % text
+    start = max(0, (w - len(label)) // 2)
+    top = " " + "".join(grad(i, w) + "▄" for i in range(w)) + RESET
+    mid = " " + "".join(
+        grad(i, w, True) + INK + BOLD +
+        (label[i - start] if start <= i < start + len(label) else " ")
+        for i in range(w)) + RESET
+    bot = " " + "".join(grad(i, w) + "▀" for i in range(w)) + RESET
+    return [top, mid, bot]
 
 
-def services_lines(cols):
+def services_lines(width):
     items = []
     for label, unit in UNITS:
-        if unit_active(unit):
-            items.append("%s %s" % (label, c("●GOOD", GR)))
-        else:
-            items.append("%s %s" % (label, c("●DOWN", RD)))
-    per = max(1, cols // 14)
-    out = []
-    for i in range(0, len(items), per):
-        out.append("  ".join(items[i:i + per]))
+        on = unit_active(unit)
+        items.append("%s %s" % (DM + label + RESET,
+                                c("●ON", GR) if on else c("●OFF", RD)))
+    out, line, lw = [], "", 0
+    for it in items:
+        l = vis(it) + 2
+        if line and lw + l > width:
+            out.append(line)
+            line, lw = "", 0
+        line += (("  " if line else "") + it)
+        lw += l
+    if line:
+        out.append(line)
     return out or ["-"]
 
 
 FULL_MENU = [
-    ("01", "Manajemen Akun"),
-    ("02", "Layanan & Status"),
-    ("03", "Backup & Restore"),
-    ("04", "Domain & SlowDNS"),
-    ("05", "Monitor User"),
-    ("06", "Tools"),
-    ("07", "Service ON/OFF"),
-    ("08", "Info & Cek Port"),
-    ("09", "Bot Telegram"),
-]
-SHORT_MENU = [
-    ("01", "Akun"), ("02", "Layanan"), ("03", "Backup"), ("04", "Domain"),
-    ("05", "Monitor"), ("06", "Tools"), ("07", "ON/OFF"), ("08", "Port"),
-    ("09", "Bot"),
+    ("01", "MENU AKUN"),
+    ("02", "SERVICE MENU"),
+    ("03", "BACKUP/RESTORE"),
+    ("04", "CHANGE DOMAIN"),
+    ("05", "MONITOR USER"),
+    ("06", "TOOLS MENU"),
+    ("07", "ON/OFF LAYANAN"),
+    ("08", "INFO & CEK PORT"),
+    ("09", "BOT TELEGRAM"),
 ]
 
 
-def menu_lines(cols, short=False):
-    items = SHORT_MENU if short else FULL_MENU
-    longest = max(len("[%s] %s" % (n, t)) for n, t in items)
-    per = 2 if cols >= 2 * longest + 1 else 1
+def menu_lines(width):
+    items = FULL_MENU + [("M", "MENU UTAMA"), ("X", "EXIT")]
+    colw = 24 if width >= 66 else 21
+    per = max(1, min(3, (width - 2) // colw))
+    rows = (len(items) + per - 1) // per
     out = []
-    for i in range(0, len(items), per):
-        chunk = items[i:i + per]
+    for r in range(rows):
+        cells = []
+        for col in range(per):
+            idx = col * rows + r
+            if idx >= len(items):
+                continue
+            key, label = items[idx]
+            kcol = OR if key == "M" else (RD if key == "X" else CY)
+            cells.append("%s[%s%s%s%s]%s %s%s%s" % (
+                DM, kcol + BOLD, key, RESET + DM, RESET, RESET, WH, label, RESET))
         line = ""
-        for n, t in chunk:
-            cell = "%s %s" % (c("[%s]" % n, OR), t)
-            line += pad(cell, longest + 1) if per == 2 else cell
+        for i, cell in enumerate(cells):
+            line += cell if i == len(cells) - 1 else pad(cell, colw)
         out.append(line.rstrip())
-    out.append("%s Refresh    %s Keluar" % (c("[M]", MG), c("[X]", MG)))
     return out
 
 
 def dashboard():
-    size = shutil.get_terminal_size((80, 30))
+    size = shutil.get_terminal_size((90, 32))
     cols, rows = size.columns, size.lines
-    w = max(38, min(cols - 1, 100))
-    budget = max(8, rows - 1)
+    w = max(40, min(cols - 1, 100))
+    budget = max(10, rows - 1)
 
     cpu = cpu_pct()
     used_m, tot_m = mem_info()
     du, dtot = disk_info()
-    dom = load_db().get("domain") or "-"
+    db = load_db()
+    dom = db.get("domain") or "-"
+    geo = db.get("geo") or {}
     iface, _, _ = net_dev()
     rx_m, tx_m, _, _ = traffic_now()
+    rx_d, tx_d = traffic_today()
     down, up = speed_mbps()
-    db, users, aktif, expired = accounts()
+    _, users, aktif, expired = accounts()
     la = load_avg()
     pct = lambda a, b: int(round(100.0 * a / b)) if b else 0
-
-    hdr = banner(w)
-    srv = [
-        "OS     : %s" % os_name(),
-        "Kernel : %s" % os.uname().release,
-        "CPU    : %d%%  (load %s %s)" % (int(cpu), la[0], la[1]),
-        "RAM    : %s/%s (%d%%)" % (human(used_m * 1024), human(tot_m * 1024), pct(used_m, tot_m)),
-        "Disk   : %s/%s (%d%%)" % (human(du), human(dtot), pct(du, dtot)),
-        "Uptime : %s" % uptime_str(),
-    ]
+    vc = os.cpu_count() or 1
+    bar_len = 12
+    ip = local_ip()
     nsdom, nspub, nsact = slowdns()
     buser, buact = bot_user()
+
+    head = banner("S C   N E X U S   ·   S C F T", w)
+    head.append(" " + pad("%s◆%s %s%s%s   %s◆%s %sv%s%s   %s◆%s %sLOCAL & FREE%s" % (
+        MG, RESET, WH + BOLD, dom, RESET, MG, RESET, CY, VERSION, RESET,
+        MG, RESET, GR, RESET), w - 1, "c"))
+
+    srv = [
+        kv("OS", os_name()),
+        kv("KERNEL", os.uname().release[:40]),
+        kv("CPU", "%s  %s%d%%%s" % (bar(cpu, bar_len), WH, int(cpu), RESET)),
+        kv("RAM", "%s  %s%d%%%s %s%s/%s%s" % (
+            bar(pct(used_m, tot_m), bar_len), WH, pct(used_m, tot_m), RESET,
+            DM, human(used_m * 1024), human(tot_m * 1024), RESET)),
+        kv("DISK", "%s  %s%d%%%s %s%s/%s%s" % (
+            bar(pct(du, dtot), bar_len), WH, pct(du, dtot), RESET,
+            DM, human(du), human(dtot), RESET)),
+        kv("UPTIME", uptime_str()),
+        kv("TIME", "%s %s  %sload %s %s%s" % (
+            time.strftime("%H:%M"), time.strftime("%Z") or "WIB",
+            DM, la[0], la[1], RESET)),
+    ]
     net = [
-        "IP     : %s" % local_ip(),
-        "Domain : %s" % dom,
-        "NS     : %s %s" % (nsdom or "-", c("●ON", GR) if nsact else c("●OFF", RD)),
-        "Bot    : %s" % (("%s %s" % (buser, c("●ON", GR) if buact else c("●OFF", RD))) if buser else "-"),
-        "Iface  : %s" % iface,
-        "Host   : %s" % os.uname().nodename,
+        kv("IP", "%s  %s(%s)%s" % (ip, DM, iface, RESET)),
+        kv("ISP", (geo.get("isp") or "-")[:38]),
+        kv("CITY", geo.get("city") or "-"),
+        kv("DOMAIN", dom),
+        kv("NS", "%s  %s" % (nsdom or "-", c("●ON", GR) if nsact else c("●OFF", RD))),
+        kv("BOT", "%s  %s" % (buser or "-", c("●ON", GR) if buact else c("●OFF", RD))),
+    ]
+    traf = [
+        kv("TODAY", "%s↓%s  %s↑%s" % (GR, c(human(rx_d), WH), OR, c(human(tx_d), WH))),
+        kv("MONTH", "%s↓%s  %s↑%s  %s%s%s" % (
+            GR, c(human(rx_m), WH), OR, c(human(tx_m), WH), DM,
+            time.strftime("%Y-%m"), RESET)),
+        kv("SPEED", "%s↓ %.2f Mbit/s%s  %s↑ %.2f Mbit/s%s" % (GR, down, RESET, OR, up, RESET)),
     ]
     acc = [
-        "Total  : %d   %s %d   %s %d" % (len(users), c("AKTIF", GR), len(aktif), c("EXPIRED", RD), expired),
-        "SSH %d · VMess %d · VLESS %d" % (len(aktif), len(aktif), len(aktif)),
-        "Trojan %d · ZIVPN %d · UDP %d" % (len(aktif), len(aktif), len(aktif)),
+        kv("AKUN", "%s%d aktif%s  %s%d expired%s  %stotal %d%s" % (
+            GR, len(aktif), RESET, RD, expired, RESET, DM, len(users), RESET)),
     ]
-    traffic = [
-        "Bulan ini : %s ↓%s  ↑%s" % (time.strftime("%Y-%m"), c(human(rx_m), GR), c(human(tx_m), OR)),
-        "Speed     : ↓ %s  ↑ %s" % (c("%.2f Mbit/s" % down, GR), c("%.2f Mbit/s" % up, OR)),
-    ]
+    health = "GOOD"
+    if any(not unit_active(u) for _, u in UNITS):
+        health = "WARN"
+    svc = ([sep("SERVICES", w)] + [brow(x, w) for x in services_lines(w - 4)] +
+           [brow("%s  %sspec%s %d vCPU · %s%s" % (
+               kv("HEALTH", "%s%s%s" % (GR if health == "GOOD" else OR, BOLD + health, RESET)),
+               DM, RESET, vc, human(tot_m * 1024), RESET), w)])
+    top = (box("SERVER", srv, w) + [sep("NETWORK", w)] + [brow(x, w) for x in net]
+           + [sep("TRAFFIC", w)] + [brow(x, w) for x in traf])
+    mid = svc + [sep("AKUN VPN", w)] + [brow(x, w) for x in acc]
+    menu = box("MAIN MENU", menu_lines(w - 4), w, center=True)
 
     def emit(out):
-        if len(out) > budget:
-            out = out[:budget]
-        sys.stdout.write("\033[2J\033[H" + "\n".join(out) + "\n")
+        sys.stdout.write("\033[2J\033[H" + "\n".join(out[:budget]) + "\n")
         sys.stdout.flush()
 
-    # 1) layout lebar: dua kolom
-    if cols >= 84:
-        half = (w - 1) // 2
-        blocks = [
-            hjoin(box("SERVER", srv, half), box("NETWORK", net, w - 1 - half)),
-            hjoin(box("SERVICES", services_lines(half - 4), half), box("ACCOUNTS", acc, w - 1 - half)),
-            box("TRAFFIC", traffic, w),
-            box("MAIN MENU", menu_lines(w - 4), w, border=OR, tcol=OR),
-        ]
-        out = hdr + [x for b in blocks for x in b]
-        if len(out) <= budget:
-            emit(out)
-            return
+    out = head + top + mid + [rule("bot", w)] + menu
+    if len(out) <= budget:
+        emit(out)
+        return
 
-    # 2) layout ringkas: panel bertumpuk
-    compact = [
-        ("SERVER", ["%s · %s · up %s" % (os_name(), os.uname().release, uptime_str()),
-                    "CPU %d%%  RAM %d%%  DISK %d%%" % (int(cpu), pct(used_m, tot_m), pct(du, dtot))]),
-        ("NETWORK", ["%s · %s" % (dom, local_ip()),
-                     "NS %s %s" % (nsdom or "-", "ON" if nsact else "OFF"),
-                     "↓%s ↑%s · %s/bln · %s" % (c("%.2fM" % down, GR), c("%.2fM" % up, OR), human(rx_m), iface)]),
-        ("SERVICES", services_lines(w - 4)),
-        ("ACCOUNTS", ["Total %d · Aktif %d · Expired %d" % (len(users), len(aktif), expired)]),
-    ]
-    for short in (False, True):
-        blocks = [box(t, l, w) for t, l in compact]
-        blocks.append(box("MAIN MENU", menu_lines(w - 4, short), w, border=OR, tcol=OR))
-        out = hdr + [x for b in blocks for x in b]
+    # layar pendek: ringkas panel status, menu tetap utuh
+    panels = [("SERVER", srv), ("SERVICES", services_lines(w - 4)), ("AKUN VPN", acc)]
+    while True:
+        blocks = [box(t, l, w) for t, l in panels]
+        out = head + [x for b in blocks for x in b] + menu
         if len(out) <= budget:
             emit(out)
             return
-
-    # 3) layar sangat pendek: satu panel status + menu
-    status = [
-        "%s · %s · up %s" % (os_name(), os.uname().release, uptime_str()),
-        "CPU %d%%  RAM %d%%  DISK %d%%" % (int(cpu), pct(used_m, tot_m), pct(du, dtot)),
-        "%s · %s" % (dom, local_ip()),
-        "NS %s %s" % (nsdom or "-", "ON" if nsact else "OFF"),
-        "↓%s ↑%s · %s/bln" % (c("%.2fM" % down, GR), c("%.2fM" % up, OR), human(rx_m)),
-    ] + services_lines(w - 4) + ["Akun %d · Aktif %d · Expired %d" % (len(users), len(aktif), expired)]
-    menu = box("MAIN MENU", menu_lines(w - 4, True), w, border=OR, tcol=OR)
-    for head in (hdr, hdr[:1] + hdr[3:]):
-        st = list(status)
-        while True:
-            out = head + box("STATUS", st, w) + menu
-            if len(out) <= budget or len(st) <= 2:
-                break
-            st.pop()
-        if len(out) <= budget:
+        if len(panels) > 1:
+            panels.pop()
+        elif len(panels[0][1]) > 2:
+            panels[0] = (panels[0][0], panels[0][1][:-1])
+        elif len(head) > 1:
+            head = head[-1:]
+        elif panels:
+            panels.pop()
+        else:
             emit(out)
             return
-    emit(out)
 
 
 # ---------------------------------------------------------------- input util
@@ -526,12 +660,10 @@ def pause():
 
 def show(title, body, color=WH):
     sys.stdout.write("\033[2J\033[H")
-    w = max(46, min(shutil.get_terminal_size((80, 30)).columns - 1, 100))
-    lines = []
-    for raw in body.splitlines():
-        lines.append(c(raw, color))
-    print("\n".join(banner(w)))
-    print("\n".join(box(title, lines, w)))
+    w = max(48, min(shutil.get_terminal_size((90, 30)).columns - 1, 100))
+    lines = [c(raw, color) for raw in body.splitlines()]
+    print("\n".join(banner("S C   N E X U S   ·   S C F T", w)))
+    print("\n".join(box(title, lines, w, center=True)))
     print()
 
 
@@ -547,23 +679,35 @@ def pick(prompt="  » pilih: "):
     return ask(c(prompt, CY)).lower()
 
 
+def opt(num, label, last=False):
+    kcol = DM if last else CY
+    return "%s[%s%02d%s]%s %s%s%s" % (DM, kcol, num, RESET + DM, RESET, WH, label, RESET)
+
+
+def screen(title, lines):
+    w = max(48, min(shutil.get_terminal_size((90, 30)).columns - 1, 100))
+    sys.stdout.write("\033[2J\033[H")
+    print("\n".join(banner("S C   N E X U S   ·   S C F T", w)))
+    print("\n".join(box(title, lines, w, center=True)))
+    print()
+    return w
+
+
 def acct_menu():
     while True:
-        sys.stdout.write("\033[2J\033[H")
-        w = max(46, min(shutil.get_terminal_size((80, 30)).columns - 1, 100))
         db, users, aktif, expired = accounts()
-        print("\n".join(banner(w)))
-        print("\n".join(box("MANAJEMEN AKUN", [
-            "Domain : %s   Akun : %d (aktif %d)" % (db.get("domain") or "-", len(users), len(aktif)),
+        screen("MENU AKUN", [
+            kv("DOMAIN", db.get("domain") or "-"),
+            kv("AKUN", "%s (aktif %d · expired %d)" % (len(users), len(aktif), expired)),
             "",
-            "%s  Daftar akun" % c("[1]", OR),
-            "%s  Tambah akun" % c("[2]", OR),
-            "%s  Hapus akun" % c("[3]", OR),
-            "%s  Perpanjang akun" % c("[4]", OR),
-            "%s  Tautan / detail akun" % c("[5]", OR),
-            "%s  Expire akun (kunci kedaluwarsa)" % c("[6]", OR),
-            "%s  Kembali" % c("[0]", DM),
-        ], w)))
+            opt(1, "Daftar akun"),
+            opt(2, "Tambah akun"),
+            opt(3, "Hapus akun"),
+            opt(4, "Perpanjang akun"),
+            opt(5, "Tautan / detail akun"),
+            opt(6, "Expire akun (kunci kedaluwarsa)"),
+            opt(0, "Kembali", True),
+        ])
         ch = pick()
         if ch in ("0", "x", ""):
             return
@@ -605,21 +749,17 @@ def acct_menu():
 
 def service_menu():
     while True:
-        sys.stdout.write("\033[2J\033[H")
-        w = max(46, min(shutil.get_terminal_size((80, 30)).columns - 1, 100))
         rows = []
         for label, unit in UNITS:
             rc, out = run("systemctl is-active %s" % unit, 5)
             state = out.strip() or "unknown"
-            col = GR if state == "active" else RD
-            rows.append("%s %s" % (pad(label, 10), c(pad(state, 10), col)))
-        print("\n".join(banner(w)))
-        print("\n".join(box("LAYANAN", rows + [
+            rows.append(kv(label, c(state, GR if state == "active" else RD)))
+        screen("SERVICE MENU", rows + [
             "",
-            "%s  Restart semua layanan SCFT" % c("[1]", OR),
-            "%s  Cek nginx -t" % c("[2]", OR),
-            "%s  Kembali" % c("[0]", DM),
-        ], w)))
+            opt(1, "Restart semua layanan SCFT"),
+            opt(2, "Cek nginx -t"),
+            opt(0, "Kembali", True),
+        ])
         ch = pick()
         if ch in ("0", "x", ""):
             return
@@ -633,21 +773,19 @@ def service_menu():
 
 def backup_menu():
     while True:
-        sys.stdout.write("\033[2J\033[H")
-        w = max(46, min(shutil.get_terminal_size((80, 30)).columns - 1, 100))
         files = sorted(glob.glob(BACKUP_DIR + "/scft-*.tar.gz"))
-        listing = ["%d. %s  (%s)" % (i + 1, os.path.basename(f), human(os.path.getsize(f)))
-                   for i, f in enumerate(files[-8:])] or ["(belum ada backup)"]
-        print("\n".join(banner(w)))
-        print("\n".join(box("BACKUP & RESTORE", [
-            "%s  Buat backup sekarang" % c("[1]", OR),
-            "%s  Restore dari backup" % c("[2]", OR),
+        listing = ["%s%d.%s %s %s(%s)%s" % (DM, i + 1, RESET, os.path.basename(f), DM,
+                                            human(os.path.getsize(f)), RESET)
+                   for i, f in enumerate(files[-8:])] or [c("(belum ada backup)", DM)]
+        w = max(48, min(shutil.get_terminal_size((90, 30)).columns - 1, 100))
+        screen("BACKUP/RESTORE", [
+            opt(1, "Buat backup sekarang"),
+            opt(2, "Restore dari backup"),
+            sep("BACKUP TERAKHIR", w),
+        ] + listing + [
             "",
-            c("Backup terakhir:", DM),
-        ] + [c(x, DM) for x in listing] + [
-            "",
-            "%s  Kembali" % c("[0]", DM),
-        ], w)))
+            opt(0, "Kembali", True),
+        ])
         ch = pick()
         if ch in ("0", "x", ""):
             return
@@ -661,6 +799,7 @@ def backup_menu():
                 "/etc/systemd/system/scft-sshws.service", "/etc/systemd/system/scft-xray.service",
                 "/etc/systemd/system/scft-udpgw.service", "/etc/systemd/system/scft-zivpn.service",
                 "/etc/systemd/system/scft-udpcustom.service", "/etc/systemd/system/scft-dnstt.service",
+                "/etc/systemd/system/scft-dnstt.service.d",
                 "/etc/systemd/system/scft-traffic.service", "/etc/systemd/system/scft-traffic.timer",
                 "/usr/local/bin/scft", "/usr/local/sbin/menu", "/usr/local/lib/scft",
                 "/etc/profile.d/scft-auto-menu.sh",
@@ -683,24 +822,20 @@ def backup_menu():
 
 def domain_menu():
     while True:
-        sys.stdout.write("\033[2J\033[H")
-        w = max(46, min(shutil.get_terminal_size((80, 30)).columns - 1, 100))
         db = load_db()
         dom = db.get("domain") or "-"
         nsdom, nspub, nsact = slowdns()
-        print("\n".join(banner(w)))
-        print("\n".join(box("DOMAIN & SLOWDNS", [
-            "Domain : %s" % c(dom, OR),
-            "NS     : %s  %s" % (c(nsdom or "-", OR),
-                                 c("●AKTIF", GR) if nsact else c("●MATI", RD)),
-            "Pubkey : %s" % c((nspub[:34] + "…") if len(nspub) > 34 else (nspub or "-"), DM),
+        screen("CHANGE DOMAIN", [
+            kv("DOMAIN", dom),
+            kv("NS", "%s  %s" % (nsdom or "-", c("●ON", GR) if nsact else c("●OFF", RD))),
+            kv("PUBKEY", c((nspub[:34] + "…") if len(nspub) > 34 else (nspub or "-"), DM)),
             "",
-            "%s  Ubah domain (Host/SNI)" % c("[1]", OR),
-            "%s  Ubah NS domain SlowDNS" % c("[2]", OR),
-            "%s  Aktifkan / restart SlowDNS (dnstt)" % c("[3]", OR),
-            "%s  Matikan SlowDNS" % c("[4]", OR),
-            "%s  Kembali" % c("[0]", DM),
-        ], w)))
+            opt(1, "Ubah domain (Host/SNI)"),
+            opt(2, "Ubah NS domain SlowDNS"),
+            opt(3, "Aktifkan / restart SlowDNS (dnstt)"),
+            opt(4, "Matikan SlowDNS"),
+            opt(0, "Kembali", True),
+        ])
         ch = pick()
         if ch in ("0", "x", ""):
             return
@@ -716,7 +851,7 @@ def domain_menu():
                 show_out("NS DOMAIN", rc, out)
         elif ch == "3":
             if not nsdom:
-                show_out("SLOWDNS", 1, "NS domain belum diset — pilih [2] dulu")
+                show_out("SLOWDNS", 1, "NS domain belum diset — pilih [02] dulu")
                 continue
             rc, out = run("scft dnstt --ns %s" % nsdom, 60)
             show_out("SLOWDNS", rc, out)
@@ -728,23 +863,21 @@ def domain_menu():
 
 def monitor_menu():
     while True:
-        sys.stdout.write("\033[2J\033[H")
-        w = max(46, min(shutil.get_terminal_size((80, 30)).columns - 1, 100))
         _, who = run("who 2>/dev/null || true", 5)
         _, last = run("last -n 8 -w 2>/dev/null | head -9 || true", 5)
         _, locked = run("passwd -S -a 2>/dev/null | awk '$2==\"L\"{print $1}' | head -10", 5)
         _, failed = run("journalctl -u ssh --no-pager -n 200 2>/dev/null | grep -c 'Failed password' || true", 5)
-        print("\n".join(banner(w)))
-        print("\n".join(box("MONITOR USER", [
-            c("Login aktif (who):", DM)] + ["  " + x for x in (who.strip().splitlines() or ["(tidak ada)"])] + [
-            "",
-            c("Riwayat login (last):", DM)] + ["  " + x for x in (last.strip().splitlines() or ["-"])[:5]] + [
-            "",
-            "Akun terkunci : %s" % (locked.strip() or "-"),
-            "Gagal login   : %s" % failed.strip(),
-            "",
-            "%s  Refresh   %s  Kembali" % (c("[M]", MG), c("[0]", DM)),
-        ], w)))
+        w = max(48, min(shutil.get_terminal_size((90, 30)).columns - 1, 100))
+        screen("MONITOR USER", [sep("LOGIN AKTIF", w)] +
+               ["  " + x for x in (who.strip().splitlines() or [c("(tidak ada)", DM)])] +
+               [sep("RIWAYAT LOGIN", w)] +
+               ["  " + x for x in (last.strip().splitlines() or ["-"])[:5]] + [
+                   "",
+                   kv("LOCKED", locked.strip() or "-"),
+                   kv("FAILED", failed.strip()),
+                   "",
+                   "%s[M]%s Refresh   %s[0]%s Kembali" % (MG, RESET, DM, RESET),
+               ])
         ch = pick()
         if ch in ("0", "x", ""):
             return
@@ -752,17 +885,14 @@ def monitor_menu():
 
 def tools_menu():
     while True:
-        sys.stdout.write("\033[2J\033[H")
-        w = max(46, min(shutil.get_terminal_size((80, 30)).columns - 1, 100))
-        print("\n".join(banner(w)))
-        print("\n".join(box("TOOLS", [
-            "%s  Info sistem lengkap" % c("[1]", OR),
-            "%s  Cek port listening" % c("[2]", OR),
-            "%s  Log xray terakhir" % c("[3]", OR),
-            "%s  Tes config xray" % c("[4]", OR),
-            "%s  Kunci akun expired (scft expire)" % c("[5]", OR),
-            "%s  Kembali" % c("[0]", DM),
-        ], w)))
+        screen("TOOLS MENU", [
+            opt(1, "Info sistem lengkap"),
+            opt(2, "Cek port listening"),
+            opt(3, "Log xray terakhir"),
+            opt(4, "Tes config xray"),
+            opt(5, "Kunci akun expired (scft expire)"),
+            opt(0, "Kembali", True),
+        ])
         ch = pick()
         if ch in ("0", "x", ""):
             return
@@ -786,15 +916,13 @@ def tools_menu():
 
 def power_menu():
     while True:
-        sys.stdout.write("\033[2J\033[H")
-        w = max(46, min(shutil.get_terminal_size((80, 30)).columns - 1, 100))
-        rows = ["%s %s  %s" % (c("[%d]" % (i + 1), OR), pad(u, 20), c("aktif" if unit_active(u) else "mati",
-                GR if unit_active(u) else RD)) for i, (_, u) in enumerate(UNITS)]
-        print("\n".join(banner(w)))
-        print("\n".join(box("SERVICE ON/OFF", rows + [
+        rows = ["%s %s %s" % (c("[%02d]" % (i + 1), CY), pad(label, 16),
+                              c("●ON", GR) if unit_active(u) else c("●OFF", RD))
+                for i, (label, u) in enumerate(UNITS)]
+        screen("ON/OFF LAYANAN", rows + [
             "",
-            "%s  Kembali" % c("[0]", DM),
-        ], w)))
+            opt(0, "Kembali", True),
+        ])
         ch = pick()
         if ch in ("0", "x", ""):
             return
@@ -810,30 +938,26 @@ def power_menu():
 
 def bot_menu():
     while True:
-        sys.stdout.write("\033[2J\033[H")
-        w = max(46, min(shutil.get_terminal_size((80, 30)).columns - 1, 100))
         b = bot_cfg()
         tok = b.get("token") or ""
         admins = b.get("admins") or []
         user = b.get("username") or ""
         on = unit_active("scft-bot")
-        lines = [
-            "Status  : %s" % (c("●AKTIF", GR) if on else c("●MATI", RD)),
-            "Bot     : %s" % (c("@" + user, OR) if user else
-                              (c("@? (token tersimpan)", OR) if tok else c("belum di-bind", DM))),
-            "Token   : %s" % (c(tok[:6] + "…" + tok[-4:], DM) if tok else "-"),
-            "Admin   : %s" % (", ".join(str(a) for a in admins) or "-"),
+        screen("BOT TELEGRAM", [
+            kv("STATUS", c("●AKTIF", GR) if on else c("●MATI", RD)),
+            kv("BOT", c("@" + user, OR) if user else
+               (c("@? (token tersimpan)", OR) if tok else c("belum di-bind", DM))),
+            kv("TOKEN", c(tok[:6] + "…" + tok[-4:], DM) if tok else "-"),
+            kv("ADMIN", ", ".join(str(a) for a in admins) or "-"),
             "",
-            "%s  Bind / ganti bot (token @BotFather + admin chat id)" % c("[1]", OR),
-            "%s  Tambah admin chat id" % c("[2]", OR),
-            "%s  Start / restart bot" % c("[3]", OR),
-            "%s  Stop bot" % c("[4]", OR),
-            "%s  Lihat log bot" % c("[5]", OR),
-            "%s  Unbind (hapus token & matikan)" % c("[6]", OR),
-            "%s  Kembali" % c("[0]", DM),
-        ]
-        print("\n".join(banner(w)))
-        print("\n".join(box("BOT TELEGRAM", lines, w)))
+            opt(1, "Bind / ganti bot (token @BotFather + admin chat id)"),
+            opt(2, "Tambah admin chat id"),
+            opt(3, "Start / restart bot"),
+            opt(4, "Stop bot"),
+            opt(5, "Lihat log bot"),
+            opt(6, "Unbind (hapus token & matikan)"),
+            opt(0, "Kembali", True),
+        ])
         ch = pick()
         if ch in ("0", "x", ""):
             return
@@ -880,8 +1004,6 @@ def bot_menu():
 
 def info_menu():
     while True:
-        sys.stdout.write("\033[2J\033[H")
-        w = max(46, min(shutil.get_terminal_size((80, 30)).columns - 1, 100))
         _, ss = run("ss -tulpn 2>/dev/null | awk 'NR>1{print $1,$5}' | sort -u", 8)
         listening = set()
         for line in ss.splitlines():
@@ -890,17 +1012,19 @@ def info_menu():
                 listening.add((parts[0].lower(), parts[1].rsplit(":", 1)[-1]))
         rows = []
         for port, proto, desc in PORTS:
-            mark = c("OPEN", GR) if (proto, port) in listening else c("--", DM)
-            rows.append("%s %s %-6s %s" % (mark, pad(port, 6), proto, desc))
-        print("\n".join(banner(w)))
+            opened = (proto, port) in listening
+            rows.append("%s %s %s %s" % (c("●OPEN", GR) if opened else c("●--  ", DM),
+                                         pad(port, 6), pad(proto, 4), desc))
         nsdom, nspub, nsact = slowdns()
-        print("\n".join(box("INFO & CEK PORT", rows + [
+        w = max(48, min(shutil.get_terminal_size((90, 30)).columns - 1, 100))
+        screen("INFO & CEK PORT", rows + [
+            sep("SLOWDNS", w),
+            kv("DOMAIN", load_db().get("domain") or "-"),
+            kv("NS", "%s %s" % (nsdom or "-", c("●ON", GR) if nsact else c("●OFF", RD))),
+            kv("PUBKEY", nspub or "-"),
             "",
-            "Domain  : %s" % (load_db().get("domain") or "-"),
-            "NS Slow : %s %s" % (nsdom or "-", "(aktif)" if nsact else "(mati)"),
-            "Pubkey  : %s" % (nspub or "-"),
-            "%s  Refresh   %s  Kembali" % (c("[M]", MG), c("[0]", DM)),
-        ], w)))
+            "%s[M]%s Refresh   %s[0]%s Kembali" % (MG, RESET, DM, RESET),
+        ])
         ch = pick()
         if ch in ("0", "x", ""):
             return
@@ -925,9 +1049,9 @@ def main():
             num = int(ch)
         except ValueError:
             continue
-        {"1": acct_menu, "2": service_menu, "3": backup_menu, "4": domain_menu,
-         "5": monitor_menu, "6": tools_menu, "7": power_menu, "8": info_menu,
-         "9": bot_menu}.get(ch, lambda: None)()
+        {1: acct_menu, 2: service_menu, 3: backup_menu, 4: domain_menu,
+         5: monitor_menu, 6: tools_menu, 7: power_menu, 8: info_menu,
+         9: bot_menu}.get(num, lambda: None)()
 
 
 if __name__ == "__main__":

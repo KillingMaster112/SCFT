@@ -435,6 +435,7 @@ def card(db, name, html=False):
         L.append("┣━━〔 SLOWDNS 〕")
         L.append(row("NS", ns))
         L.append(row("Pubkey", pub))
+        L.append(row("Tipe DNS", "1FT5") + " (TXT, pilih setelah impor)")
     L.append("┣━━〔 HOST INFORMATION 〕")
     L.append(row("Domain", dom))
     L.append(row("SNI", dom))

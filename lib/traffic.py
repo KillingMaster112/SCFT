@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
-"""Sampler trafik bulanan SCFT (lokal, tanpa jaringan)."""
+"""Sampler trafik lokal SCFT (bulanan + harian, tanpa jaringan)."""
 import json
 import os
 import time
 
 DB = "/var/lib/scft/traffic.json"
+KEEP_DAYS = 14
+KEEP_MONTHS = 12
 
 
 def totals():
@@ -29,27 +31,40 @@ def totals():
 
 def main():
     rx, tx = totals()
-    data = {"months": {}, "last": None}
+    data = {"months": {}, "days": {}, "last": None}
     try:
         with open(DB) as f:
             data = json.load(f)
     except (OSError, ValueError):
         pass
-    months = data.get("months", {})
-    key = time.strftime("%Y-%m")
-    cur = months.get(key, {"rx": 0, "tx": 0})
+    months = data.get("months") or {}
+    days = data.get("days") or {}
     last = data.get("last") or {}
+    drx = dtx = 0
     if last:
-        cur["rx"] = cur.get("rx", 0) + max(0, rx - last.get("rx", rx))
-        cur["tx"] = cur.get("tx", 0) + max(0, tx - last.get("tx", tx))
-    months[key] = cur
-    # simpan 12 bulan terakhir saja
-    for k in sorted(months)[:-12]:
+        drx = max(0, rx - last.get("rx", rx))
+        dtx = max(0, tx - last.get("tx", tx))
+    mkey = time.strftime("%Y-%m")
+    mcur = months.get(mkey, {"rx": 0, "tx": 0})
+    mcur["rx"] = mcur.get("rx", 0) + drx
+    mcur["tx"] = mcur.get("tx", 0) + dtx
+    months[mkey] = mcur
+    dkey = time.strftime("%Y-%m-%d")
+    dcur = days.get(dkey, {"rx": 0, "tx": 0})
+    dcur["rx"] = dcur.get("rx", 0) + drx
+    dcur["tx"] = dcur.get("tx", 0) + dtx
+    days[dkey] = dcur
+    for k in sorted(months)[:-KEEP_MONTHS]:
         months.pop(k, None)
+    for k in sorted(days)[:-KEEP_DAYS]:
+        days.pop(k, None)
     os.makedirs(os.path.dirname(DB), exist_ok=True)
-    with open(DB, "w") as f:
-        json.dump({"months": months, "last": {"rx": rx, "tx": tx, "ts": int(time.time())}}, f)
-    os.chmod(DB, 0o600)
+    tmp = DB + ".tmp"
+    with open(tmp, "w") as f:
+        json.dump({"months": months, "days": days,
+                   "last": {"rx": rx, "tx": tx, "ts": int(time.time())}}, f)
+    os.chmod(tmp, 0o600)
+    os.replace(tmp, DB)
 
 
 if __name__ == "__main__":

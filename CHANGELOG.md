@@ -1,3 +1,12 @@
+## 1.3 — dasbor & bot gaya 1FORCR NEXUS
+- `lib/menu.py`: banner gradasi (▄/▀, teks di atas latar), bingkai sudut bulat dengan judul `[ X ]`, bar pemakaian per-klasifikasi (CPU/RAM/DISK/TODAY/MONTH/SPEED), panel SERVICES ringkas berstatus ●ON/●OFF, panel NETWORK (IP, ISP, CITY, DOMAIN, NS, BOT) dan AKUN VPN; MAIN MENU 3 kolom + `[M]`/`[X]`. Lebar mengikuti terminal (46–100 kolom) dan menyusutkan panel status saat tinggi layar terbatas.
+- `lib/bot.py`: /start jadi beranda bergaya blockquote (PROFIL, AKUN VPN dengan bar ▰▰▰▱▱, SERVER), tombol inline 2 kolom (Menu Akun, Trial, Daftar, Info Server, Bantuan), /list jadi kartu per-akun, tambah /server.
+- `lib/traffic.py`: catat juga pemakaian harian (`days`, 14 hari) di samping bulanan; menu menampilkan TODAY.
+- `lib/menu.py` verifikasi ulang: 2 vCPU · RAM total, uptime, load average, `scft` CLI dipakai untuk aksi (tanpa panggilan lisensi apa pun).
+
+## 1FTunnel 0.7.26 (152) — SlowDNS VLESS
+- Kartu CLI dan Telegram menampilkan `Tipe DNS : 1FT5` (TXT) jika NS dan pubkey tersedia. Pilih di aplikasi setelah impor; link VLESS tidak mengatur tipe DNS.
+
 ## SlowDNS router dua protokol
 - `lib/slowdns_route.py` (systemd `scft-dnstt-route`, 127.0.0.1:11433): stream dnstt diawali `SSH-` -> dropbear :143, selain itu (HTTP/WebSocket) -> nginx :80. Satu NS domain melayani link SSH SlowDNS dan VLESS `slowdns=`.
 - `scft dnstt` menulis dua unit (`scft-dnstt-route` + `scft-dnstt` -> router); `--disable` mematikan keduanya.
