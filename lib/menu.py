@@ -17,7 +17,7 @@ import subprocess
 import sys
 import time
 
-VERSION = "1.3"
+VERSION = "1.4"
 SCFT_DB = "/etc/scft/accounts.json"
 TRAFFIC_DB = "/var/lib/scft/traffic.json"
 BACKUP_DIR = "/root/backup"
@@ -754,10 +754,13 @@ def service_menu():
             rc, out = run("systemctl is-active %s" % unit, 5)
             state = out.strip() or "unknown"
             rows.append(kv(label, c(state, GR if state == "active" else RD)))
+        enc_on = load_db().get("vless_enc", True)
+        rows.append(kv("VLESS ENC", c("●ON", GR) if enc_on else c("●OFF", RD)))
         screen("SERVICE MENU", rows + [
             "",
             opt(1, "Restart semua layanan SCFT"),
             opt(2, "Cek nginx -t"),
+            opt(3, "VLESS enkripsi /vless-enc: %s -> %s" % ("ON" if enc_on else "OFF", "OFF" if enc_on else "ON")),
             opt(0, "Kembali", True),
         ])
         ch = pick()
@@ -769,6 +772,11 @@ def service_menu():
         elif ch == "2":
             rc, out = run("nginx -t")
             show_out("NGINX -T", rc, out)
+        elif ch == "3":
+            act = "off" if enc_on else "on"
+            if pick("  %s VLESS enkripsi? [y/n]: " % act.upper()) == "y":
+                rc, out = run("scft vlessenc %s" % act, 90)
+                show_out("VLESS ENKRIPSI", rc, out)
 
 
 def backup_menu():

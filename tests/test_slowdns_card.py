@@ -16,7 +16,8 @@ class SlowDnsCardTest(unittest.TestCase):
         }
         dns = ("ns.example.org", "ab" * 32) if enabled else (None, None)
         with patch.object(scft, "slowdns", return_value=dns), \
-             patch.object(scft, "bot_name", return_value="testbot"):
+             patch.object(scft, "bot_name", return_value="testbot"), \
+             patch.object(scft, "vlessenc_enabled", return_value=None):
             return scft.card(db, "demo", html=html)
 
     def test_record_choice_is_separate_from_the_import_url(self):

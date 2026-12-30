@@ -48,6 +48,7 @@ Tanpa argumen: `bash install.sh` → pakai self-signed, SlowDNS nonaktif.
 | Xray gRPC | 443 `/vless-grpc` | serviceName `vless-grpc`, TLS + h2 |
 | Xray HTTPUpgrade | 80/443 `/upvless` | upgrade via nginx |
 | Xray XHTTP | 80/443 `/xhvless` | mode auto |
+| Xray VLESS encryption | 80/443 `/vless-enc` | WS + `encryption=mlkem768x25519plus…` (tanpa TLS pun aman); on/off: `scft vlessenc` |
 | nginx TLS | 443, 8443, 2053, 2083, 2087, 2096 | semua path Xray/SSH-WS ikut terbuka |
 | nginx non-TLS | 80, 8080, 2052, 2086, 2095 | 8880 & 2082 tetap milik ssh-ws langsung |
 | badvpn-udpgw | 127.0.0.1:7300 | forward UDP via SSH |
@@ -56,8 +57,27 @@ Tanpa argumen: `bash install.sh` → pakai self-signed, SlowDNS nonaktif.
 | SlowDNS dnstt | UDP 53 | aktif bila `--ns-domain` diisi |
 
 Backend Xray (`10001` vless, `10002` vmess, `10003` trojan, `10011` vless-grpc, `10012`
-vless-httpupgrade, `10013` vless-xhttp) hanya mendengar di 127.0.0.1 dan dipasang di belakang
-nginx. Tidak ada GeoIP: routing blokir CIDR privat ditulis langsung.
+vless-httpupgrade, `10013` vless-xhttp, `10008` vless-enc) hanya mendengar di 127.0.0.1 dan
+dipasang di belakang nginx. Tidak ada GeoIP: routing blokir CIDR privat ditulis langsung.
+
+## VLESS terenkripsi (`/vless-enc`)
+
+Inbound VLESS dengan **VLESS Encryption** Xray (`mlkem768x25519plus`): payload diamankan
+sendiri oleh protokol, jadi tetap aman di WS polos port 80. Pasangan kunci dibuat sekali dengan
+`xray vlessenc` (blok X25519) dan disimpan di `/etc/scft/vlessenc.json` (mode 600); kunci klien
+yang dipakai di link ada di baris `ENC KEY` kartu akun. Inbound ini aktif default selama biner
+Xray mendukungnya; kalau `xray -test` gagal, `scft render` mematikannya otomatis supaya
+protokol lain tidak ikut mati.
+
+```
+scft vlessenc status   # tampilkan status + kunci klien
+scft vlessenc off      # lepas inbound /vless-enc (nginx ikut bersih)
+scft vlessenc on       # aktifkan lagi
+```
+
+Kartu akun (`scft info NAMA` / `/info` bot) menambah dua link: `ENC TLS` (443, wss) dan
+`ENC Non-TLS` (80, ws), keduanya membawa `encryption=<kunci klien>`. Klien harus memakai inti
+Xray yang mendukung VLESS Encryption; akun VLESS biasa (tanpa kunci) ditolak di inbound ini.
 
 ## Kelola akun
 
@@ -71,14 +91,17 @@ scft renew budi 30      # perpanjang dari hari ini
 scft del budi           # hapus akun + user sistem
 scft expire             # kunci akun lewat masa aktif (usermod -L, keluarkan dari xray)
 scft render             # tulis ulang semua config + banner
-scft set-domain vpn2.contoh.com
+scft set-domain vpn2.contoh.com   # ganti domain + terbitkan sertifikat LE (webroot)
+scft vlessenc on|off|status       # inbound VLESS terenkripsi /vless-enc
 ```
 
 `scft-expire.timer` berjalan tiap 5 menit: akun lewat `expires_at` dikunci di `/etc/shadow` dan
 dihapus dari daftar klien Xray; `scft renew` membukanya kembali.
 
 Semua data ada di `/etc/scft/accounts.json` (mode 600). `scft` tidak memanggil jaringan, kecuali
-`scft geo` (sekali, cache kota/ISP di `accounts.json`) dan `scft bot` (getMe Telegram).
+`scft geo` (sekali, cache kota/ISP di `accounts.json`), `scft bot` (getMe Telegram), dan
+`scft set-domain` (certbot webroot: `/.well-known/acme-challenge/` dilayani nginx dari
+`/var/www/html`, jadi nginx tidak perlu berhenti).
 
 ## Bot Telegram
 

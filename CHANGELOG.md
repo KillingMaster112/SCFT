@@ -1,3 +1,26 @@
+## 1.4 — port vendor SC 1FORCR NEXUS V.1FSC.234
+
+Sumber: payload vendor V.1FSC.225 → V.1FSC.234 (diff 179 hunk, +1982/−456; rincian di
+`docs/PROVENANCE.md`).
+
+- **VLESS terenkripsi `/vless-enc`** (vendor V.1FSC.228): inbound Xray `vless` dengan `decryption`
+  `mlkem768x25519plus` (WS di 127.0.0.1:10008, dilayani nginx 80/443). Kunci dibuat sekali lewat
+  `xray vlessenc` (blok X25519) → `/etc/scft/vlessenc.json` (mode 600). Kartu akun menambah baris
+  `PATH ENC`, `ENC KEY`, dan dua link `ENC TLS` / `ENC Non-TLS` ber-`encryption=<kunci klien>`.
+  `scft vlessenc on|off|status`; menu Layanan → opsi 3. Aktif default; `scft render` menjalankan
+  `xray run -test` dan mematikannya sendiri bila biner Xray tidak mendukung, agar protokol lain
+  tidak ikut mati.
+- **Outbound "Auto" ala vendor**: TCP `domainStrategy: UseIP` + `sockopt.happyEyeballs`
+  (`prioritizeIPv6=false`, `interleave=1`, `tryDelayMs=250`, `maxConcurrentTry=2`), outbound
+  `direct-udp` (`UseIPv4v6`) untuk rule `network: udp`; rule blokir CIDR privat tetap pertama.
+- **certbot webroot**: nginx melayani `/.well-known/acme-challenge/` dari `/var/www/html`; `scft
+  set-domain` menerbitkan sertifikat LE domain baru lewat webroot (fallback standalone) lalu
+  me-render ulang, dan installer mencoba webroot dulu sebelum standalone.
+- Tidak diadopsi (tidak relevan untuk SCFT): bot panel/order, quota renew berbayar, alur NS
+  interaktif, kolom `owner_telegram_chat_id`, endpoint `/vps/seal/vless-encryption` (kunci klien
+  sudah ada di kartu akun).
+- Uji: 9 unit test (`tests/`), `xray -test` OK, e2e klien Xray terenkripsi lewat nginx 80/443.
+
 ## SlowDNS: unit parity vendor (tier RAM/vCPU) — final
 
 - `scft dnstt` kini menulis drop-in `scft-dnstt.service.d/10-parity.conf` berisi ExecStart +

@@ -11,8 +11,9 @@ Perintah:
   info NAMA                          kartu koneksi satu akun
   render                             tulis ulang config xray/zivpn/udp-custom/nginx
   expire                             kunci akun yang lewat masa aktif
-  set-domain D                       ganti domain (tulis ulang nginx)
+  set-domain D                       ganti domain (tulis ulang nginx + sertifikat)
   set-ns-domain N                    ganti NS domain SlowDNS
+  vlessenc [on|off|status]           inbound VLESS terenkripsi /vless-enc
   geo                                perbarui info kota/ISP host
   link NAMA                          sama dengan info
   bot --token T --admin ID           siapkan bot Telegram
@@ -23,6 +24,8 @@ import json
 from html import escape as _hesc
 import os
 import random
+import re
+import shutil
 import string
 import subprocess
 import sys
@@ -36,6 +39,7 @@ BOT_CF = SCFT + "/bot.json"
 XRAY_CFG = "/usr/local/etc/scft/xray.json"
 NGINX_CF = "/etc/nginx/conf.d/scft.conf"
 ZIVPN_CF = "/etc/scft/zivpn.json"
+VLESS_ENC_CFG = SCFT + "/vlessenc.json"
 UDP_CF = "/opt/scft/udp/config.json"
 BIN = "/usr/local/lib/scft/bin"
 LIB = "/usr/local/lib/scft"
@@ -53,11 +57,17 @@ PORTS = {
 XRAY_PORTS = {
     "vless": 10001, "vmess": 10002, "trojan": 10003,
     "vless-grpc": 10011, "vless-up": 10012, "vless-xhttp": 10013,
+    "vless-enc": 10008,
 }
 PATHS = {
     "vless": "/vless", "vmess": "/vmess", "trojan": "/trojan", "ssh": "/ssh",
-    "vless-up": "/upvless", "vless-xhttp": "/xhvless",
+    "vless-up": "/upvless", "vless-xhttp": "/xhvless", "vless-enc": "/vless-enc",
 }
+# VLESS terenkripsi (Xray >= 25.9): kunci mlkem768x25519plus.<auth>.<umur>.<kunci>.
+# Sisi server memakai umur "600s" (rotasi), sisi klien "0rtt" (mode 0-RTT).
+ENC_RE = re.compile(r"^mlkem768x25519plus\.(native|xorpub|random)\."
+                    r"(?:\d{1,5}(?:-\d{1,5})?s|[01]rtt)"
+                    r"(?:\.\d+-\d+-\d+)*\.(?:[\w-]{43}|[\w-]{86})$")
 GRPC_SERVICE = "vless-grpc"
 # port tambahan nginx (TLS & non-TLS) — 8880/2082 dipakai ssh-ws langsung
 EXTRA_TLS = [8443, 2053, 2083, 2087, 2096]
@@ -154,10 +164,90 @@ def _stream(proto):
     return {"network": "ws", "wsSettings": {"path": PATHS[proto]}}
 
 
+def xray_bin():
+    """Biner Xray: bundel SCFT dulu, lalu PATH."""
+    p = BIN + "/xray"
+    if os.path.isfile(p):
+        return p
+    return shutil.which("xray") or ""
+
+
+_ENC_KEYS = None
+
+
+def vlessenc_keys(regenerate=False):
+    """Pasangan kunci VLESS terenkripsi (X25519, pendek).
+
+    Dibuat sekali dengan `xray vlessenc` lalu disimpan di /etc/scft/vlessenc.json;
+    kunci lama selalu dipakai lagi supaya link klien tidak berubah. None bila
+    biner Xray belum mendukung (Xray < 25.9).
+    """
+    global _ENC_KEYS
+    if _ENC_KEYS and not regenerate:
+        return _ENC_KEYS
+    if not regenerate and os.path.isfile(VLESS_ENC_CFG):
+        try:
+            with open(VLESS_ENC_CFG) as f:
+                k = json.load(f)
+            if all(ENC_RE.match(str(k.get(x, ""))) for x in ("decryption", "encryption")):
+                _ENC_KEYS = {"decryption": k["decryption"], "encryption": k["encryption"]}
+                return _ENC_KEYS
+        except (OSError, ValueError):
+            pass
+    b = xray_bin()
+    if not b:
+        return None
+    r = subprocess.run([b, "vlessenc"], capture_output=True, text=True)
+    if r.returncode:
+        return None
+    # Blok "Authentication: X25519" (bukan ML-KEM): kunci lebih pendek, tetap
+    # memakai pertukaran kunci ML-KEM-768 per sesi.
+    out = r.stdout
+    i = out.find("Authentication: X25519")
+    if i < 0:
+        return None
+    block = out[i:].split("\n\n", 1)[0]
+    dec = re.search(r'"decryption":\s*"([^"]+)"', block)
+    enc = re.search(r'"encryption":\s*"([^"]+)"', block)
+    if not dec or not enc or not (ENC_RE.match(dec.group(1)) and ENC_RE.match(enc.group(1))):
+        return None
+    keys = {"decryption": dec.group(1), "encryption": enc.group(1)}
+    try:
+        os.makedirs(SCFT, exist_ok=True)
+        tmp = VLESS_ENC_CFG + ".tmp"
+        with open(tmp, "w") as f:
+            json.dump(keys, f, indent=1)
+            f.write("\n")
+        os.chmod(tmp, 0o600)
+        os.replace(tmp, VLESS_ENC_CFG)
+    except OSError:
+        pass
+    _ENC_KEYS = keys
+    return keys
+
+
+def vlessenc_enabled(db):
+    """Inbound /vless-enc aktif? (default ON bila Xray mendukung)"""
+    if not db.get("vless_enc", True):
+        return None
+    return vlessenc_keys()
+
+
+def xray_test(cfg=XRAY_CFG):
+    """xray run -test; True bila biner tidak ada (tidak bisa diuji)."""
+    b = xray_bin()
+    if not b:
+        return True
+    r = subprocess.run([b, "run", "-test", "-c", cfg], capture_output=True, text=True)
+    return r.returncode == 0
+
+
 def write_xray(db, users):
     live = [(n, u) for n, u in sorted(users.items()) if active(u, db)]
     inbounds = []
     for proto, port in XRAY_PORTS.items():
+        if proto == "vless-enc":
+            continue  # ditulis terpisah di bawah (butuh kunci decryption)
         if proto.startswith("vless"):
             settings = {"clients": [{"id": u["uuid"], "email": n} for n, u in live],
                         "decryption": "none"}
@@ -174,11 +264,33 @@ def write_xray(db, users):
             "streamSettings": _stream(proto),
             "sniffing": {"enabled": True, "destOverride": ["http", "tls", "quic"], "routeOnly": True},
         })
+    # VLESS terenkripsi (V.1FSC.228): inbound sendiri karena inbound berkunci
+    # menolak akun VLESS biasa. WS tanpa TLS, path /vless-enc.
+    enc = vlessenc_enabled(db)
+    if enc:
+        inbounds.append({
+            "tag": "vless-enc",
+            "listen": "127.0.0.1",
+            "port": XRAY_PORTS["vless-enc"],
+            "protocol": "vless",
+            "settings": {"clients": [{"id": u["uuid"], "email": n} for n, u in live],
+                         "decryption": enc["decryption"]},
+            "streamSettings": _stream("vless-enc"),
+            "sniffing": {"enabled": True, "destOverride": ["http", "tls", "quic"], "routeOnly": True},
+        })
     cfg = {
         "log": {"loglevel": "warning"},
         "inbounds": inbounds,
+        # Outbound gaya vendor V.1FSC.234 ("Auto"): TCP utamakan IPv4 tapi alamat
+        # lain dicoba bila lambat/gagal (happyEyeballs), UDP pakai UseIPv4v6
+        # (AAAA hanya dicoba kalau A tidak ada).
         "outbounds": [
-            {"tag": "direct", "protocol": "freedom", "settings": {"domainStrategy": "UseIPv4"}},
+            {"tag": "direct", "protocol": "freedom", "streamSettings": {"sockopt": {
+                "domainStrategy": "UseIP",
+                "happyEyeballs": {"prioritizeIPv6": False, "interleave": 1,
+                                  "tryDelayMs": 250, "maxConcurrentTry": 2}}}},
+            {"tag": "direct-udp", "protocol": "freedom",
+             "streamSettings": {"sockopt": {"domainStrategy": "UseIPv4v6"}}},
             {"tag": "block", "protocol": "blackhole", "settings": {}},
         ],
         "routing": {
@@ -188,6 +300,7 @@ def write_xray(db, users):
                     "0.0.0.0/8", "10.0.0.0/8", "127.0.0.0/8", "169.254.0.0/16",
                     "172.16.0.0/12", "192.168.0.0/16", "::1/128", "fc00::/7", "fe80::/10"],
                  "outboundTag": "block"},
+                {"type": "field", "network": "udp", "outboundTag": "direct-udp"},
             ],
         },
     }
@@ -254,7 +367,10 @@ def write_nginx(db, users):
     cert, key = cert_paths(db)
     dom = db.get("domain") or "_"
     locs = []
-    for proto in ("vless", "vmess", "trojan", "ssh", "vless-up", "vless-xhttp"):
+    protos = ["vless", "vmess", "trojan", "ssh", "vless-up", "vless-xhttp"]
+    if vlessenc_enabled(db):
+        protos.append("vless-enc")
+    for proto in protos:
         locs.append(PROXY_LOC % {"p": PATHS[proto], "port": XRAY_PORTS.get(proto, PORTS["sshws_local"])})
     locs = "".join(locs)
     gloc = GRPC_LOC % {"svc": GRPC_SERVICE, "port": XRAY_PORTS["vless-grpc"]}
@@ -274,6 +390,11 @@ server {
     location = / {
         default_type text/plain;
         return 200 "SCFT OK\\n";
+    }
+    # ACME webroot: certbot --webroot tanpa perlu mematikan nginx.
+    location /.well-known/acme-challenge/ {
+        root /var/www/html;
+        default_type text/plain;
     }
 %(locs)s
     location / { return 404; }
@@ -300,6 +421,12 @@ def render(db=None):
     db = db or load()
     users = db.get("users", {})
     write_xray(db, users)
+    if db.get("vless_enc", True) and not xray_test():
+        # Jangan biarkan satu inbound opsional mematikan semua protokol.
+        db["vless_enc"] = False
+        save(db)
+        write_xray(db, users)
+        print("PERINGATAN: xray -test gagal dengan /vless-enc; inbound dimatikan.", file=sys.stderr)
     write_zivpn(db, users)
     write_udpcustom(db, users)
     write_banner(db, users)
@@ -408,11 +535,15 @@ def card(db, name, html=False):
     L.append(row("UUID", uu))
     L.append(row("ENCRYPTION", "none"))
     L.append(row("SECURITY", "tls / none"))
-    L.append(row("NETWORK", "ws, grpc, upgrade, xhttp"))
+    enc = vlessenc_enabled(db)
+    L.append(row("NETWORK", "ws, grpc, upgrade, xhttp, enc" if enc else "ws, grpc, upgrade, xhttp"))
     L.append(row("PATH WS", PATHS["vless"]))
     L.append(row("SERVICE", GRPC_SERVICE))
     L.append(row("PATH UPGRADE", PATHS["vless-up"]))
     L.append(row("PATH XHTTP", PATHS["vless-xhttp"]))
+    if enc:
+        L.append(row("PATH ENC", PATHS["vless-enc"]))
+        L.append(row("ENC KEY", enc["encryption"]))
     L.append(row("QUOTA", "Tanpa batas", False))
     L.append(row("IP LIMIT", "Tanpa batas", False))
     L.append("┣━━〔 VLESS URL 〕")
@@ -425,6 +556,9 @@ def card(db, name, html=False):
         ("XHTTP TLS", "vless://%s@%s:443?type=xhttp&path=%%2Fxhvless&host=%s&mode=auto&security=tls&sni=%s&alpn=h2&encryption=none#%s" % (uu, dom, dom, dom, name)),
         ("XHTTP Non-TLS", "vless://%s@%s:80?type=xhttp&path=%%2Fxhvless&host=%s&mode=auto&security=none&encryption=none#%s" % (uu, dom, dom, name)),
     ]
+    if enc:
+        urls.append(("ENC TLS", "vless://%s@%s:443?type=ws&path=%%2Fvless-enc&security=tls&sni=%s&host=%s&alpn=http%%2F1.1&encryption=%s#%s" % (uu, dom, dom, dom, enc["encryption"], name)))
+        urls.append(("ENC Non-TLS", "vless://%s@%s:80?type=ws&path=%%2Fvless-enc&security=none&host=%s&encryption=%s#%s" % (uu, dom, dom, enc["encryption"], name)))
     if ns:
         urls.append(("OneRing (1FTunnel)", "vless://%s@%s:443?type=ws&path=%%2Fvless&security=tls&sni=onering%%3A%s%%3A%s&host=%s&alpn=http%%2F1.1&allowInsecure=1&encryption=none#%s-onering" % (uu, dom, dom, dom, dom, name)))
         urls.append(("SlowDNS (1FTunnel)", "vless://%s@%s:80?type=ws&path=%%2Fvless&security=none&host=%s&encryption=none&slowdns=%s&slowdnskey=%s#%s-slowdns" % (uu, dom, dom, ns, pub, name)))
@@ -567,12 +701,72 @@ def cmd_expire(args):
     print("%d akun kedaluwarsa" % changed)
 
 
+LE_WEBROOT = "/var/www/html"
+
+
+def le_issue(domain):
+    """Sertifikat Let's Encrypt lewat webroot: nginx tetap melayani klien.
+
+    Halaman ACME dilayani nginx dari /var/www/html (ada di conf SCFT), jadi
+    tidak perlu mematikan nginx seperti mode standalone. Return (ok, pesan).
+    """
+    if not shutil.which("certbot"):
+        return False, "certbot belum terpasang"
+    os.makedirs(LE_WEBROOT, exist_ok=True)
+    cmd = ["certbot", "certonly", "--webroot", "-w", LE_WEBROOT, "-d", domain,
+           "--cert-name", domain, "--expand", "--non-interactive",
+           "--agree-tos", "--register-unsafely-without-email",
+           "--keep-until-expiring"]
+    try:
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=180)
+    except subprocess.TimeoutExpired:
+        return False, "certbot timeout"
+    if os.path.isfile("%s/%s/fullchain.pem" % (LE_DIR, domain)):
+        return True, "ok"
+    tail = (r.stderr or r.stdout or "").strip().splitlines()
+    return False, (tail[-1] if tail else "exit %d" % r.returncode)
+
+
 def cmd_set_domain(args):
     db = load()
     db["domain"] = args.domain
     save(db)
     render(db)
     print("domain: %s" % args.domain)
+    if getattr(args, "no_cert", False):
+        return
+    ok, msg = le_issue(args.domain)
+    if ok:
+        render(db)
+        print("sertifikat Let's Encrypt: %s" % args.domain)
+    else:
+        print("sertifikat Let's Encrypt gagal (%s); TLS tetap pakai sertifikat lama" % msg)
+
+
+def cmd_vlessenc(args):
+    db = load()
+    act = args.action or "status"
+    if act == "on":
+        keys = vlessenc_keys(regenerate=False)
+        if not keys:
+            raise SystemExit("VLESS enkripsi tidak didukung biner Xray ini (xray vlessenc gagal)")
+        db["vless_enc"] = True
+        save(db)
+        render(db)
+        print("VLESS enkripsi: ON — ws path %s" % PATHS["vless-enc"])
+        print("kunci klien  : %s" % keys["encryption"])
+    elif act == "off":
+        db["vless_enc"] = False
+        save(db)
+        render(db)
+        print("VLESS enkripsi: OFF (inbound %s dilepas)" % PATHS["vless-enc"])
+    else:
+        keys = vlessenc_keys()
+        print("VLESS enkripsi: %s" % ("ON" if vlessenc_enabled(db) else "OFF"))
+        print("path          : %s" % PATHS["vless-enc"])
+        print("dukungan xray : %s" % ("ya" if keys else "tidak"))
+        if keys:
+            print("kunci klien   : %s" % keys["encryption"])
 
 
 def cmd_set_ns_domain(args):
@@ -876,7 +1070,12 @@ def main():
 
     p = sub.add_parser("set-domain")
     p.add_argument("domain")
+    p.add_argument("--no-cert", action="store_true")
     p.set_defaults(fn=cmd_set_domain)
+
+    p = sub.add_parser("vlessenc")
+    p.add_argument("action", nargs="?", default="status", choices=["on", "off", "status"])
+    p.set_defaults(fn=cmd_vlessenc)
 
     p = sub.add_parser("set-ns-domain")
     p.add_argument("ns_domain")

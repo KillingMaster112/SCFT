@@ -1,3 +1,15 @@
+## v1.4 — `/vless-enc` + outbound Auto (2026-12-30, VPS `16.178.139.208`)
+
+- `python3 -m unittest discover -s tests` → 9 test OK.
+- `scft render` → `xray -test` OK. `xray.json`: inbound `vless-enc` (127.0.0.1:10008,
+  `decryption: mlkem768x25519plus.native.600s…`), outbound `direct` (sockopt `UseIP` +
+  happyEyeballs) dan `direct-udp` (`UseIPv4v6`), rule `udp → direct-udp` setelah rule blokir
+  CIDR privat. `scft.conf`: `location /vless-enc` + `location /.well-known/acme-challenge/`;
+  `nginx -t` OK; `ss -lntp` menunjukkan xray di 10008 dan nginx di 80/443.
+- e2e klien Xray 26.11.9 dengan `encryption=<ENC KEY>`: WS lewat nginx :80 dan WSS :443 →
+  `http://example.com/` 577 byte (rc 0). Klien tanpa kunci (`encryption=none`) ke inbound yang
+  sama ditolak (curl rc 52).
+
 # Verifikasi
 
 ## v1.0.0 — diuji di container Ubuntu 24.04 bersystemd (`scft`)

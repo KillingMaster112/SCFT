@@ -11,6 +11,22 @@
 
 Simpanan lokal di luar repo: `/root/scft-upstream/`.
 
+## Update vendor V.1FSC.234 (2026-12-30)
+
+- Bootstrap `https://autosc.1forcrkuota.com/i`: 6438 byte, sha256
+  `9a353c2cd39b3bf5891744b9b48c7f09d72d4b19588ff37acf7e4ae67bf2a766`, diunduh 2026-12-30 20:54 WIB
+  setelah lisensi IP `16.178.139.208` diperpanjang. Bootstrap memvalidasi key lewat
+  `SC_KEY_CHECK='cc10e4e5'` (8 karakter pertama sha256 key), versi dilaporkan `V.1FSC.234`.
+- Payload `GET /sc1forcr/payload/scripts/setup-autoscript-compat.sh` dengan header `X-SC-Key`
+  (key lisensi yang sama, hash cocok): 2371335 byte, 56201 baris, sha256
+  `01b357a68568ac49f5cde8e3d4ba17186e15a0a38302e155063c2198d74023e7`,
+  `SCRIPT_VERSION="${SC_SCRIPT_VERSION_OVERRIDE:-V.1FSC.234}"`.
+- Diff 225→234: 179 hunk, +1982 / −456, 42 fungsi baru, 6 dihapus → `/root/scft-upstream/v225-v234.diff`.
+- Diadopsi ke SCFT: VLESS encryption `/vless-enc` (komentar kode vendor: V.1FSC.228), outbound
+  `Auto` (happyEyeballs + `direct-udp`), certbot webroot. Tidak disalin: bot panel/order, quota
+  renew, alur NS interaktif, endpoint seal kunci. Payload vendor tetap di `/root/scft-upstream/`
+  (tidak masuk repo; lisensi vendor tetap berbayar).
+
 ## Instalasi uji di VPS
 
 VPS `16.178.139.208` (`syd.lelet.us.ci`), Ubuntu 24.04 amd64, 2026-12-28 15:39-15:54 WIB.

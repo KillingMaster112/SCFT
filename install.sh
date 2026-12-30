@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ============================================================
-#  SCFT installer v1.0.0 — SSH/WS + Xray + UDP + SlowDNS (dnstt)
+#  SCFT installer v1.4.0 — SSH/WS + Xray + UDP + SlowDNS (dnstt)
 #  Semua aset dari GitHub (KillingMaster112/SCFT), tanpa lisensi,
 #  tanpa expiry, tanpa panggilan ke server luar.
 #
@@ -366,9 +366,22 @@ ok "xray.json, nginx scft.conf, zivpn.json siap"
 # ============================================================
 if [[ -n "$DOMAIN" && "$SELF_SIGNED" == "no" ]]; then
     log "Meminta sertifikat Let's Encrypt untuk $DOMAIN"
-    systemctl stop nginx >/dev/null 2>&1 || true
-    if certbot certonly --standalone --non-interactive --agree-tos -m "$EMAIL" \
-            --keep-until-expiring -d "$DOMAIN" >/tmp/scft-certbot.log 2>&1; then
+    mkdir -p /var/www/html
+    # webroot dulu (nginx tetap melayani klien), baru standalone bila gagal
+    systemctl restart nginx >/dev/null 2>&1 || true
+    CERT_OK=0
+    if certbot certonly --webroot -w /var/www/html --non-interactive --agree-tos -m "$EMAIL" \
+            --keep-until-expiring --cert-name "$DOMAIN" -d "$DOMAIN" >/tmp/scft-certbot.log 2>&1; then
+        CERT_OK=1
+    else
+        warn "certbot webroot gagal; coba standalone (nginx berhenti sebentar)"
+        systemctl stop nginx >/dev/null 2>&1 || true
+        if certbot certonly --standalone --non-interactive --agree-tos -m "$EMAIL" \
+                --keep-until-expiring --cert-name "$DOMAIN" -d "$DOMAIN" >>/tmp/scft-certbot.log 2>&1; then
+            CERT_OK=1
+        fi
+    fi
+    if [[ "$CERT_OK" == 1 ]]; then
         mkdir -p /etc/letsencrypt/renewal-hooks/deploy
         cat > /etc/letsencrypt/renewal-hooks/deploy/scft-nginx.sh <<'EOF'
 #!/bin/sh
@@ -378,6 +391,7 @@ EOF
         /usr/local/bin/scft render >/dev/null
         ok "sertifikat LE aktif (renovasi otomatis certbot)"
     else
+        systemctl start nginx >/dev/null 2>&1 || true
         warn "certbot gagal (port 80/DNS?); pakai self-signed — lihat /tmp/scft-certbot.log"
     fi
 else
@@ -420,7 +434,7 @@ cat <<EOF
   ███████╗██║     █████╗     ██║
   ╚════██║██║     ██╔══╝     ██║
   ███████║╚██████╗██║        ██║
-  ╚══════╝ ╚═════╝╚═╝        ╚═╝   v1.0.0
+  ╚══════╝ ╚═════╝╚═╝        ╚═╝   v1.4.0
 
   Install  : selesai — tanpa lisensi, tanpa expiry
   Domain   : ${DOMAIN:-$(hostname -f 2>/dev/null || echo '-')}
@@ -429,6 +443,7 @@ cat <<EOF
   SSH-WS   : 80 & 443 path /ssh  | langsung :8880
   Xray WS  : /vless /vmess /trojan di 80 (ws) & 443 (wss)
   Xray lain: gRPC /vless-grpc, HTTPUpgrade /upvless, XHTTP /xhvless (443)
+  Xray enc : /vless-enc (ws, VLESS encryption mlkem768x25519plus; on/off: scft vlessenc)
   Port nginx: TLS 443,8443,2053,2083,2087,2096 | NTLS 80,8080,2052,2086,2095
   UDPGW    : 127.0.0.1:7300
   ZiVPN    : UDP 5667
